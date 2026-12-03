@@ -18,8 +18,13 @@ if(NOT TARGET chirp::text)
 endif()
 
 add_library(chirp_retro STATIC
-  src/Adapters.cpp src/Document.cpp src/Geometry.cpp src/Material.cpp
-  src/Textures.cpp src/Userdata.cpp)
+  src/Adapters.cpp
+  src/Document.cpp
+  src/Geometry.cpp
+  src/Material.cpp
+  src/Textures.cpp
+  src/Userdata.cpp
+)
 add_library(chirp::retro ALIAS chirp_retro)
 target_include_directories(chirp_retro PUBLIC include)
 target_link_libraries(chirp_retro PUBLIC chirp::text)
