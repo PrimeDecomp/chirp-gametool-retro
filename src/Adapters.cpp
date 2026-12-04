@@ -1,4 +1,5 @@
 #include "MaterialSet.hpp"
+#include "PrimeProject.hpp"
 #include "RetroTexture.hpp"
 #include "Sections.hpp"
 #include "libchirp-text/ChirpTextLexer.hpp"
@@ -97,7 +98,8 @@ Document LoadDocument(const fs::path& path, const fs::path& root,
   ThrowOnErrors(errors);
   if (document.mTypeName == "retro_texture") {
     ReadTextureReferences(document);
-  } else if (!IsMaterialExtension(document.mTypeName)) {
+  } else if (document.mTypeName != "retro_pak" && !IsPrimeDocument(document.mTypeName) &&
+             !IsMaterialExtension(document.mTypeName)) {
     if (document.mTypeName == "chirp_model")
       PackModelMaterialSets(document);
     ValidateDocument(document);
@@ -324,6 +326,8 @@ binary::ChirpBinary Consume(const fs::path& path, const fs::path& projectRoot) {
   auto root = fs::canonical(projectRoot);
   std::set< fs::path > active;
   auto document = LoadDocument(path, root, active);
+  if (IsPrimeDocument(document.mTypeName))
+    return EncodePrime(document);
   if (document.mTypeName == "retro_texture") {
     return ConsumeTextureReferences(ReadTextureReferences(document), root);
   }
@@ -382,6 +386,11 @@ Document BuildDocument(binary::ChirpBinary& binaryFile, const fs::path& root,
 
 CDocumentFactory RegisterRetroDocuments() {
   CDocumentFactory factory;
+  factory.RegisterDocument("retro_ancs", {chirp::FourCC("RACS")}, {}, DecodePrime);
+  factory.RegisterDocument("retro_evnt", {chirp::FourCC("REVT")}, {}, DecodePrime);
+  factory.RegisterDocument("retro_cinf", {chirp::FourCC("RCIN")}, {}, DecodePrime);
+  factory.RegisterDocument("retro_cskr", {chirp::FourCC("RCSK")}, {}, DecodePrime);
+  factory.RegisterDocument("retro_dgrp", {chirp::FourCC("RDGP")}, {}, DecodePrime);
   for (const std::string type : {"retro_material", "retro_material_set"})
     factory.RegisterDocument(type, {kUserdataSection}, {}, DecodeMaterialExtension,
                              [type](const auto& file) { return HasExtension(file, type); });

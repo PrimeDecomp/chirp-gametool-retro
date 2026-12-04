@@ -5,6 +5,9 @@
 
 namespace retro {
 
+// Register the Retro binary section readers before importing a CHIRB with libchirp.
+void RegisterPrimeSections();
+
 // Read a CHIRM project and construct a binary from its registered sections.
 chirp::binary::ChirpBinary Consume(const std::filesystem::path& source,
                                    const std::filesystem::path& projectRoot);

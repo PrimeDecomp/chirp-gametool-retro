@@ -88,7 +88,8 @@ SPakDirectory ReadPak35(const IPakSource& source) {
   SPakDirectory directory;
   for (auto count = reader.ReadWord(); count; --count) {
     const auto tag = reader.ReadTag(false);
-    directory.names.try_emplace(reader.ReadName(), tag);
+    if (!directory.names.emplace(reader.ReadName(), tag).second)
+      throw std::runtime_error("duplicate PAK resource name");
   }
   ReadEntries(reader, directory, false, 0, source.Size());
   return directory;
@@ -123,7 +124,8 @@ SPakDirectory ReadPakV2(const IPakSource& source) {
   SPakDirectory directory;
   for (auto n = names.ReadWord(); n; --n) {
     auto name = names.ReadCString();
-    directory.names.try_emplace(std::move(name), names.ReadTag(true));
+    if (!directory.names.emplace(std::move(name), names.ReadTag(true)).second)
+      throw std::runtime_error("duplicate PAK resource name");
   }
   auto [tableOffset, tableSize] = sections.at(tableType);
   auto [dataOffset, dataSize] = sections.at(dataType);

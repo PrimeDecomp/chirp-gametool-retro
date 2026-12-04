@@ -47,7 +47,20 @@ if(NOT TARGET nod::nod)
   endif()
 endif()
 
+find_path(XXHASH_INCLUDE_DIR xxhash.h)
+if(NOT XXHASH_INCLUDE_DIR)
+  include(FetchContent)
+  FetchContent_Declare(xxhash GIT_REPOSITORY https://github.com/Cyan4973/xxHash.git
+    GIT_TAG e626a72bc2321cd320e953a0ccf1584cad60f363)
+  FetchContent_MakeAvailable(xxhash)
+  set(XXHASH_INCLUDE_DIR "${xxhash_SOURCE_DIR}")
+endif()
+
 add_library(chirp_retro STATIC
+  src/PrimeProject.cpp
+  src/PrimeAssets.cpp
+  src/PrimePakCook.cpp
+  src/ResourceExport.cpp
   src/Adapters.cpp
   src/Document.cpp
   src/DocumentFactory.cpp
@@ -68,7 +81,7 @@ add_library(chirp_retro STATIC
   src/Userdata.cpp
 )
 add_library(chirp::retro ALIAS chirp_retro)
-target_include_directories(chirp_retro PUBLIC include)
+target_include_directories(chirp_retro PUBLIC include PRIVATE "${XXHASH_INCLUDE_DIR}")
 target_link_libraries(chirp_retro PUBLIC chirp::text PRIVATE nlohmann_json::nlohmann_json
   lzokay::lzokay ZLIB::ZLIB nod::nod)
 target_compile_features(chirp_retro PUBLIC cxx_std_23)
@@ -79,6 +92,8 @@ target_link_libraries(retro-chirp PRIVATE chirp::retro)
 if(PROJECT_IS_TOP_LEVEL)
   include(CTest)
   if(BUILD_TESTING)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME prime-project COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/PrimeProject.py" $<TARGET_FILE:retro-chirp>)
     add_executable(retro-model-uncooker-test tests/ModelUncooker.cpp)
     target_link_libraries(retro-model-uncooker-test PRIVATE chirp::retro)
     add_test(NAME retro-model-uncooker COMMAND retro-model-uncooker-test

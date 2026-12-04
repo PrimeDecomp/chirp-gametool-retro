@@ -132,3 +132,26 @@ To run the Blender render regression, set `CHIRP_BLENDER_PACKAGE_DIR` to the bui
 The Retro Blender plugin requires CHIRM Model I/O 0.2.0. It resolves each Retro material binding and supplies its complete TEV setup to the base extension, including untextured stages. View-relative normal projections use the Blender camera. The game tool retains ownership of native resource IDs, cooked layouts and texture encoding.
 
 The Retro extension 0.2.1 adds **Retro UV Animation** to the Shader Editor's **Add** menu. An imported animated sample connects its coordinate source to one node and feeds the node's UV output to the image texture. Scroll, rotation and filmstrip nodes expose their parameters and scene-driven time in seconds. Projection nodes select UV, world position or world normal input. These controls are saved in the Blender scene. The source animation definitions are in the Retro binding's `TCG` table.
+
+### Uncooking Prime 1 characters and PAK roots
+
+Pass all PAKs in the project together so the exporter can identify shared dependency groups.
+The output directory is created after a successful export. To extract one character set, use
+its native ID and the PAK containing it. Additional PAKs supply child resources.
+
+```sh
+retro-chirp uncook-paks Project A.pak B.pak --name-map mp_resource_names_confirmed.json
+retro-chirp uncook-asset Samus Metroid2.pak ANCS 77289A4A --name-map mp_resource_names_confirmed.json
+retro-chirp produce character.chirm character.chirb --endian big
+retro-chirp consume character.chirb restored.chirm --endian big
+retro-chirp cook restored.chirm character.ANCS
+retro-chirp cook Project/A.pak.chirm rebuilt.pak --project-root Project --animation-source original-animations
+```
+
+ANCS, CINF, CSKR, EVNT and DGRP support standalone text, binary and native conversion.
+PAK manifests resolve named roots and recursively cook supported resource types. The ANIM
+source directory supplies original game files named by eight-digit uppercase ID and the
+extension .ANIM. Resources whose native adapter is unavailable retain their references in
+the exported manifest. Their cooker must be supplied before such a PAK can be rebuilt.
+
+[Prime asset schemas and reference encoding](schemas/PrimeAssets.md)
