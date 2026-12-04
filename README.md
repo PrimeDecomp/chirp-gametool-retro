@@ -16,3 +16,15 @@ The adapters use CHIRP’s texture converter. It produces hardware-ready GX imag
 CTEX reads CMPR textures from DDS files, including the mip chain. CHIRP exports BC1/DXT1 when possible and uses straight-alpha RGBA8 DDS when a transparent texel has nonzero RGB. Other formats use TGA. Indexed textures take their color map from the TGA. For a mipmapped `image.tga`, additional levels go in `image_mips/image_01.tga`, `image_mips/image_02.tga`, and so on. A path starting with `$/` resolves against the project root.
 
 Configure with CMake 3.25 or later and a C++23 compiler. CMake fetches the pinned CHIRP revision. To use a local checkout, configure with `-DCHIRP_SOURCE_DIR=/path/to/CHIRP`.
+
+## Command line
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+build/retro-chirp produce project/armature.chirm armature.chirb --project-root project
+build/retro-chirp consume armature.chirb extracted/armature.chirm --project-root extracted
+```
+
+Pass `--endian little` (the default) or `--endian big` on both commands to select the CHIRB byte order. Create the output directory first. By default, `produce` resolves paths relative to the input document's directory. `consume` writes images under the output document's directory. Use `--project-root` to select a different root. For binaries whose sections allow multiple document types, pass `--format Model`, `Texture`, `Armature`, or `Material` to `consume`.
