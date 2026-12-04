@@ -1,6 +1,7 @@
 #include "Sections.hpp"
 #include "libchirp-text/ChirpTextLexer.hpp"
 #include "libchirp-text/ChirpTextParser.hpp"
+#include "retro/DocumentFactory.hpp"
 
 #include <charconv>
 #include <format>
@@ -199,23 +200,6 @@ void ReadSection(binary::ChirpBinary& binaryFile, const Section& section,
   }
 }
 
-std::string_view DetectDocumentType(const binary::ChirpBinary& binaryFile) {
-  const auto sectionCount =
-      binaryFile.GetSectionCount() - binaryFile.HasSectionType(kUserdataSection);
-  if (sectionCount == 1 && binaryFile.HasSectionType(kTexturesSection)) {
-    return "chirp_texture";
-  }
-  if (sectionCount == 1 && binaryFile.HasSectionType(kMaterialsSection)) {
-    return "chirp_material";
-  }
-  const unsigned armatureSections = unsigned(binaryFile.HasSectionType(kJointsSection)) +
-                                    unsigned(binaryFile.HasSectionType(kSkinSection));
-  if (armatureSections != 0 && armatureSections == sectionCount) {
-    return "chirp_armature";
-  }
-  return "chirp_model";
-}
-
 } // namespace
 
 binary::ChirpBinary Consume(const fs::path& path, const fs::path& projectRoot) {
@@ -244,10 +228,12 @@ binary::ChirpBinary Consume(const fs::path& path, const fs::path& projectRoot) {
   return binaryFile;
 }
 
-Document Produce(binary::ChirpBinary& binaryFile, const fs::path& root,
-                 std::string_view requestedFormat) {
+namespace {
+
+Document BuildDocument(binary::ChirpBinary& binaryFile, const fs::path& root,
+                       std::string_view requestedFormat) {
   Document document;
-  document.mTypeName = requestedFormat.empty() ? DetectDocumentType(binaryFile) : requestedFormat;
+  document.mTypeName = requestedFormat;
 
   Document::UserData header;
   header.mNamespaceName = "chirp";
@@ -280,6 +266,32 @@ Document Produce(binary::ChirpBinary& binaryFile, const fs::path& root,
     texture->ExportImage(path);
   }
   return document;
+}
+
+CDocumentFactory RegisterRetroDocuments() {
+  CDocumentFactory factory;
+  factory.RegisterDocument("chirp_texture", {kTexturesSection}, {kUserdataSection}, BuildDocument);
+  factory.RegisterDocument("chirp_material", {kMaterialsSection}, {kUserdataSection},
+                           BuildDocument);
+  factory.RegisterDocument("chirp_armature", {kJointsSection, kSkinSection}, {kUserdataSection},
+                           BuildDocument);
+  factory.RegisterDocument(
+      "chirp_model", {kGeometrySection, kVertexAttributesSection},
+      {kTexturesSection, kMaterialsSection, kJointsSection, kSkinSection, kUserdataSection},
+      BuildDocument);
+  return factory;
+}
+
+} // namespace
+
+const CDocumentFactory& GetRetroDocumentFactory() {
+  static const CDocumentFactory factory = RegisterRetroDocuments();
+  return factory;
+}
+
+Document Produce(binary::ChirpBinary& binaryFile, const fs::path& root,
+                 std::string_view requestedFormat) {
+  return GetRetroDocumentFactory().CreateDocument(binaryFile, root, requestedFormat);
 }
 
 } // namespace retro

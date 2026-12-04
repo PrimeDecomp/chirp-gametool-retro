@@ -4,6 +4,8 @@ The C++ library adapts CHIRM documents to CHIRB sections using CHIRP's registere
 
 `retro::Consume(source, projectRoot)` validates a CHIRM project, resolves its includes, and builds a `ChirpBinary`. `retro::Produce(binary, projectRoot)` extracts referenced images and returns a CHIRM document. Use `retro::WriteDocument` to write the resulting text.
 
+Document factories are declared in `retro/DocumentFactory.hpp`. `GetRetroDocumentFactory()` provides the built-in formats. A game tool can copy it and register additional producers with their identifying and optional section types. Automatic detection returns an empty name when no unique format matches.
+
 | CHIRB sections | CHIRM to CHIRB | CHIRB to CHIRM |
 | --- | --- | --- |
 | CVAT, CGEO, CJNT, CSKN, CTEX, CUSR | Supported | Supported |
@@ -11,6 +13,6 @@ The C++ library adapts CHIRM documents to CHIRB sections using CHIRP's registere
 
 The adapters use CHIRP’s texture converter. It produces hardware-ready GX image and palette bytes in both little-endian and big-endian CHIRB containers.
 
-CTEX reads CMPR textures from BC1/DXT1 DDS files, including the mip chain. Other formats use TGA. Indexed textures take their color map from the TGA. For a mipmapped `image.tga`, additional levels go in `image_mips/image_01.tga`, `image_mips/image_02.tga`, and so on. A path starting with `$/` resolves against the project root.
+CTEX reads CMPR textures from DDS files, including the mip chain. CHIRP exports BC1/DXT1 when possible and uses straight-alpha RGBA8 DDS when a transparent texel has nonzero RGB. Other formats use TGA. Indexed textures take their color map from the TGA. For a mipmapped `image.tga`, additional levels go in `image_mips/image_01.tga`, `image_mips/image_02.tga`, and so on. A path starting with `$/` resolves against the project root.
 
 Configure with CMake 3.25 or later and a C++23 compiler. CMake fetches the pinned CHIRP revision. To use a local checkout, configure with `-DCHIRP_SOURCE_DIR=/path/to/CHIRP`.
