@@ -55,7 +55,20 @@ The same option accepts the 16-digit Corruption IDs in `md5/md5_resources_confir
 
 ## Retro material sets
 
-A `retro_material_set` lists `retro_material` files in surface-slot order. Each binding references one standard `chirp_material` TEV setup and supplies its own ordered texture references, vertex descriptors and attribute formats (VAT), and texture coordinate generators (TCG). TCG rows specify the GX generator type, source, matrix, normalization flag, and post-matrix. Surface slots can refer to the same binding across sets.
+A model lists its material sets in order with `materialSets = ("$/Default.chirm", "$/Alternate.chirm")` inside `@retro`. Each set lists its `retro_material` files in surface-slot order. Surface slots can share the same binding across sets.
+
+Each binding references one standard `chirp_material` TEV setup and supplies its own texture paths, vertex descriptors and attribute formats (VAT). Its `TCG` table defines named UV animations. Each `uvSlots` entry specifies a GX generator type, coordinate source and local animation name. Multiple slots can use the same animation. Use `null` for a static slot. A TEV stage selects the UV slot and texture map independently.
+
+```chirm
+    TCG = (
+        ("Drift", UVScroll, (0.5, 0.0, -0.125, 0.25)),
+        ("Spin", UVRotation, (0.5, 0.125))
+    )
+    uvSlots = (
+        (Mtx_3_4, Tex_1, "Spin"),
+        (Mtx_3_4, Tex_0, "Drift")
+    )
+```
 
 The full example under `examples/material-sets` contains a two-surface panel, two material sets, three bindings, one shared TEV setup and two textures. The native fixtures are a Prime version 2 CMDL and an Echoes version 4 CMDL with their TXTR dependencies. The following commands round-trip a material set. Both directions retain its external references.
 

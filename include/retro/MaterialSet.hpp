@@ -8,12 +8,27 @@ struct STevSetup {
   chirp::text::ChirpTextDocument::Row material;
 };
 
-struct STexCoordGen {
+enum class EUVAnimationMode : u32 {
+  ViewRelativeProjectionNoTranslation,
+  ViewRelativeProjection,
+  UVScroll,
+  UVRotation,
+  HorizontalFilmstrip,
+  VerticalFilmstrip,
+  ModelRelativeProjection,
+  CylinderEnvironment
+};
+
+struct SUVAnimation {
+  std::string name;
+  EUVAnimationMode mode;
+  std::vector< float > parameters;
+};
+
+struct SUVSlot {
   chirp::gx::TexGenType type;
   chirp::gx::TexGenSrc source;
-  chirp::gx::TexMtx matrix;
-  bool normalize;
-  u8 postMatrix;
+  std::optional< u8 > animationIndex;
 };
 
 struct SVertexFormat {
@@ -32,7 +47,8 @@ struct SMaterialBinding {
   std::shared_ptr< const STevSetup > setup;
   std::vector< std::shared_ptr< const std::string > > textures;
   std::vector< SVatAttribute > vat;
-  std::vector< STexCoordGen > tcg;
+  std::vector< SUVAnimation > animations;
+  std::vector< SUVSlot > uvSlots;
 };
 
 using MaterialSet = std::vector< std::shared_ptr< const SMaterialBinding > >;

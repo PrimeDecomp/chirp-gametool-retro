@@ -2,6 +2,8 @@
 #include "RetroTexture.hpp"
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <map>
 #include <set>
 #include <sstream>
@@ -51,6 +53,91 @@ u8 Enum(const Value& value, std::string_view name) {
   return u8(number);
 }
 
+struct SAnimationFormat {
+  std::string_view name;
+  EUVAnimationMode mode;
+  size_t parameterCount;
+};
+
+constexpr SAnimationFormat kAnimationFormats[] = {
+    {"ViewRelativeProjectionNoTranslation", EUVAnimationMode::ViewRelativeProjectionNoTranslation,
+     0},
+    {"ViewRelativeProjection", EUVAnimationMode::ViewRelativeProjection, 0},
+    {"UVScroll", EUVAnimationMode::UVScroll, 4},
+    {"UVRotation", EUVAnimationMode::UVRotation, 2},
+    {"HorizontalFilmstrip", EUVAnimationMode::HorizontalFilmstrip, 4},
+    {"VerticalFilmstrip", EUVAnimationMode::VerticalFilmstrip, 4},
+    {"ModelRelativeProjection", EUVAnimationMode::ModelRelativeProjection, 0},
+    {"CylinderEnvironment", EUVAnimationMode::CylinderEnvironment, 2},
+};
+
+void ReadUVAnimations(const Fields& fields, SMaterialBinding& material) {
+  const auto& definitions = AsTuple(*fields.at("TCG"));
+  Require(definitions.size() <= 10, "GX supports ten texture animation matrices");
+  std::map< std::string, u8, std::less<> > indices;
+  for (const auto& definition : definitions) {
+    const auto& row = AsTuple(definition);
+    Require(row.size() == 3, "expected (animation name, mode, parameters) in TCG");
+    const auto& name = AsString(row[0]);
+    Require(!name.empty() && indices.emplace(name, u8(material.animations.size())).second,
+            "empty or duplicate UV animation name");
+    const auto* format =
+        std::ranges::find(kAnimationFormats, AsString(row[1]), &SAnimationFormat::name);
+    Require(format != std::end(kAnimationFormats), "unknown Prime UV animation mode");
+    const auto& params = AsTuple(row[2]);
+    Require(params.size() == format->parameterCount,
+            "incorrect parameter count for " + AsString(row[1]));
+    SUVAnimation animation{name, format->mode, {}};
+    for (const auto& param : params) {
+      const float value = AsFloat(param);
+      Require(std::isfinite(value), "UV animation parameter exceeds the finite float range");
+      animation.parameters.push_back(value);
+    }
+    material.animations.push_back(std::move(animation));
+  }
+  const auto& slots = AsTuple(*fields.at("uvSlots"));
+  Require(slots.size() <= 8, "GX supports eight UV slots");
+  for (const auto& item : slots) {
+    const auto& row = AsTuple(item);
+    Require(row.size() == 3,
+            "expected (generator type, coordinate source, animation name or null) in uvSlots");
+    auto type = Enum(row[0], "TexGenType"), source = Enum(row[1], "TexGenSrc");
+    Require(type <= u8(gx::TexGenType::Srtg) && source < u8(gx::TexGenSrc::Max),
+            "invalid UV slot generator");
+    SUVSlot slot{gx::TexGenType(type), gx::TexGenSrc(source), {}};
+    if (!std::holds_alternative< std::nullptr_t >(row[2].mData)) {
+      const auto& name = AsString(row[2]);
+      auto it = indices.find(name);
+      Require(it != indices.end(), "undefined material UV animation: " + name);
+      slot.animationIndex = it->second;
+    }
+    material.uvSlots.push_back(slot);
+  }
+}
+
+// The first binding format stored identity generators directly and had no animation table.
+Document UpgradeBinding(Document doc) {
+  if (doc.mTypeName != "retro_material" || doc.mUserData.size() != 1)
+    return doc;
+  auto& fields = doc.mUserData.front().mFields;
+  if (std::ranges::find(fields, "uvSlots", &Document::PropertyStatement::mName) != fields.end())
+    return doc;
+  auto tcg = std::ranges::find(fields, "TCG", &Document::PropertyStatement::mName);
+  if (tcg == fields.end())
+    return doc;
+  Tuple slots;
+  for (const auto& item : AsTuple(tcg->mValue)) {
+    const auto& row = AsTuple(item);
+    Require(row.size() == 5 && Enum(row[2], "TexMtx") == u8(gx::TexMtx::TexMtx_Identity) &&
+                !AsBool(row[3]) && AsInteger(row[4]) == 125,
+            "binding requires uvSlots and named TCG animation definitions");
+    slots.push_back(MakeTuple(row[0], row[1], Value(nullptr)));
+  }
+  tcg->mValue = MakeValue(Tuple{});
+  fields.push_back({"uvSlots", MakeValue(std::move(slots)), {}});
+  return doc;
+}
+
 SMaterialBinding ReadBindingFields(const Fields& fields, SAssetPools& pools) {
   SMaterialBinding result;
   const auto& textures = AsTuple(*fields.at("textures"));
@@ -86,27 +173,15 @@ SMaterialBinding ReadBindingFields(const Fields& fields, SAssetPools& pools) {
     }
     result.vat.push_back(attribute);
   }
-  for (const auto& item : AsTuple(*fields.at("TCG"))) {
-    const auto& gen = AsTuple(item);
-    Require(gen.size() == 5 && result.tcg.size() < 8,
-            "expected up to eight (type, source, matrix, normalize, postMatrix) generators");
-    const auto type = Enum(gen[0], "TexGenType"), src = Enum(gen[1], "TexGenSrc"),
-               mtx = Enum(gen[2], "TexMtx");
-    const auto post = AsInteger(gen[4]);
-    Require(type <= u8(gx::TexGenType::Srtg) && src < u8(gx::TexGenSrc::Max) && mtx >= 30 &&
-                mtx <= 60 && (mtx - 30) % 3 == 0 && post >= 64 && post <= 125 &&
-                (post == 125 || (post <= 121 && (post - 64) % 3 == 0)),
-            "invalid GX coordinate generator");
-    result.tcg.push_back(
-        {gx::TexGenType(type), gx::TexGenSrc(src), gx::TexMtx(mtx), AsBool(gen[3]), u8(post)});
-  }
+  ReadUVAnimations(fields, result);
   return result;
 }
 
-std::shared_ptr< const SMaterialBinding > ReadBinding(const Document& doc, const fs::path& root,
+std::shared_ptr< const SMaterialBinding > ReadBinding(const Document& input, const fs::path& root,
                                                       SAssetPools& pools) {
+  auto doc = UpgradeBinding(input);
   Require(doc.mTypeName == "retro_material", "material set must reference retro_material files");
-  auto fields = ReadFields(doc, {"TEV", "textures", "VAT", "TCG"});
+  auto fields = ReadFields(doc, {"TEV", "textures", "VAT", "TCG", "uvSlots"});
   auto tev =
       ReadProjectDocument(ResolveProjectPath(root, ProjectReference(*fields.at("TEV"))), root);
   const auto* section = tev.FindSection("materials");
@@ -137,14 +212,14 @@ std::shared_ptr< const SMaterialBinding > ReadBinding(const Document& doc, const
   for (const auto& item : AsTuple(result.setup->material.mFields.at(1))) {
     const auto& order = AsTuple(AsTuple(item).at(2));
     auto coord = Enum(order.at(0), "TexCoordId"), map = Enum(order.at(1), "TexMapId");
-    Require((coord == 255 || coord < result.tcg.size()) &&
+    Require((coord == 255 || coord < result.uvSlots.size()) &&
                 (map == 255 || map < result.textures.size()),
             "TEV stage references an unbound texture or coordinate generator");
   }
   // Canonicalize enum spelling, field order and TEV aliases before interning the binding.
   auto& key = identity.mUserData.emplace_back();
   key.mNamespaceName = "retro";
-  Tuple paths, vat, tcg;
+  Tuple paths, vat, tcg, slots;
   for (auto& path : result.textures)
     paths.emplace_back(*path);
   for (const auto& attribute : result.vat) {
@@ -156,10 +231,21 @@ std::shared_ptr< const SMaterialBinding > ReadBinding(const Document& doc, const
     }
     vat.push_back(MakeValue(std::move(entry)));
   }
-  for (auto gen : result.tcg)
-    tcg.push_back(MakeTuple(gen.type, gen.source, gen.matrix, gen.normalize, gen.postMatrix));
-  key.mFields = {
-      {"textures", MakeValue(paths), {}}, {"VAT", MakeValue(vat), {}}, {"TCG", MakeValue(tcg), {}}};
+  for (const auto& animation : result.animations) {
+    Tuple params;
+    for (float value : animation.parameters)
+      params.push_back(MakeValue(value));
+    tcg.push_back(MakeTuple(animation.name, animation.mode, params));
+  }
+  for (const auto& slot : result.uvSlots) {
+    slots.push_back(
+        MakeTuple(slot.type, slot.source,
+                  slot.animationIndex ? MakeValue(*slot.animationIndex) : Value(nullptr)));
+  }
+  key.mFields = {{"textures", MakeValue(paths), {}},
+                 {"VAT", MakeValue(vat), {}},
+                 {"TCG", MakeValue(tcg), {}},
+                 {"uvSlots", MakeValue(slots), {}}};
   return pools.materials.Intern(Render(identity), std::move(result));
 }
 
@@ -185,6 +271,50 @@ Value PackList(const Value& value) {
   return MakeValue(std::move(members));
 }
 
+// Older model documents exposed the decimal CUSR keys. Decode them numerically,
+// including when the userdata writer emitted them in lexicographic order.
+Tuple MaterialSetPaths(const Value& value) {
+  const auto& items = AsTuple(value);
+  Tuple paths(items.size());
+  const bool keyed = !items.empty() && std::holds_alternative< Tuple >(items.front().mData);
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (!keyed) {
+      paths[i] = MakeValue(ProjectReference(items[i]));
+      continue;
+    }
+    const auto& pair = AsTuple(items[i]);
+    Require(pair.size() == 2, "invalid material set entry");
+    const auto& key = AsString(pair[0]);
+    size_t index;
+    auto [end, error] = std::from_chars(key.data(), key.data() + key.size(), index);
+    Require(error == std::errc{} && end == key.data() + key.size() && index < paths.size() &&
+                key == std::to_string(index) &&
+                std::holds_alternative< std::nullptr_t >(paths[index].mData),
+            "invalid or duplicate material set index");
+    paths[index] = MakeValue(ProjectReference(pair[1]));
+  }
+  return paths;
+}
+
+Tuple* RetroMembers(Section* section) {
+  if (!section)
+    return nullptr;
+  for (auto& row : section->mRows) {
+    if (row.mFields.size() == 2 && std::get_if< std::string >(&row.mFields[0].mData) &&
+        AsString(row.mFields[0]) == "retro")
+      return std::get_if< Tuple >(&row.mFields[1].mData);
+  }
+  return nullptr;
+}
+
+bool IsMaterialSetField(const Value& entry) {
+  const auto* pair = std::get_if< Tuple >(&entry.mData);
+  if (!pair || pair->size() != 2)
+    return false;
+  const auto* key = std::get_if< std::string >(&pair->front().mData);
+  return key && *key == "materialSets";
+}
+
 Value UnpackList(chirp::ChirpKeyValue& value) {
   return std::visit(
       [](const auto& data) -> Value {
@@ -205,6 +335,53 @@ Value UnpackList(chirp::ChirpKeyValue& value) {
 }
 } // namespace
 
+void PackModelMaterialSets(Document& document) {
+  auto* raw = RetroMembers(document.FindSection("userdata"));
+  for (auto block = document.mUserData.begin(); block != document.mUserData.end();) {
+    auto& fields = block->mFields;
+    auto field = std::ranges::find(fields, "materialSets", &Document::PropertyStatement::mName);
+    if (block->mNamespaceName != "retro" || field == fields.end()) {
+      ++block;
+      continue;
+    }
+    field->mValue = PackList(MakeValue(MaterialSetPaths(field->mValue)));
+    if (!raw) {
+      ++block;
+      continue;
+    }
+    Require(!std::ranges::any_of(*raw, IsMaterialSetField), "duplicate materialSets");
+    raw->push_back(MakeTuple(field->mName, field->mValue));
+    fields.erase(field);
+    if (fields.empty() && block->mChildren.empty())
+      block = document.mUserData.erase(block);
+    else
+      ++block;
+  }
+}
+
+void UnpackModelMaterialSets(Document& document) {
+  auto* section = document.FindSection("userdata");
+  auto* members = RetroMembers(section);
+  if (!members)
+    return;
+  auto field = std::ranges::find_if(*members, IsMaterialSetField);
+  if (field == members->end())
+    return;
+  auto& block = document.mUserData.emplace_back();
+  block.mNamespaceName = "retro";
+  block.mFields.push_back({"materialSets", MakeValue(MaterialSetPaths(AsTuple(*field)[1])), {}});
+  members->erase(field);
+  if (members->empty()) {
+    std::erase_if(section->mRows,
+                  [](const auto& row) { return AsString(row.mFields[0]) == "retro"; });
+    section->mCounts.front().mValue = section->mRows.size();
+    const auto& version = AsTuple(section->mProperties.front().mValue);
+    if (section->mRows.empty() && AsInteger(version[0]) == 0 && AsInteger(version[1]) == 1)
+      std::erase_if(document.mSections,
+                    [](const Section& item) { return item.mName == "userdata"; });
+  }
+}
+
 MaterialSet LoadMaterialSet(const fs::path& path, const fs::path& projectRoot, SAssetPools& pools) {
   auto root = fs::canonical(projectRoot);
   return ResolveSet(ReadProjectDocument(path, root), root, pools);
@@ -221,7 +398,8 @@ void ValidateMaterialExtension(const Document& doc, const fs::path& root, SAsset
     ResolveSet(doc, root, pools);
 }
 
-binary::ChirpBinary EncodeMaterialExtension(const Document& doc) {
+binary::ChirpBinary EncodeMaterialExtension(const Document& input) {
+  auto doc = UpgradeBinding(input);
   Tuple fields;
   for (const auto& field : doc.mUserData.front().mFields)
     fields.push_back(MakeTuple(field.mName, PackList(field.mValue)));
@@ -254,7 +432,8 @@ Document DecodeMaterialExtension(binary::ChirpBinary& file, const fs::path&,
     user.mFields.push_back({name, UnpackList(value), {}});
   std::ranges::sort(user.mFields, {}, &Document::PropertyStatement::mName);
   if (type == "retro_material") {
-    auto fields = ReadFields(doc, {"TEV", "textures", "VAT", "TCG"});
+    doc = UpgradeBinding(std::move(doc));
+    auto fields = ReadFields(doc, {"TEV", "textures", "VAT", "TCG", "uvSlots"});
     ProjectReference(*fields.at("TEV"));
     SAssetPools pools;
     ReadBindingFields(fields, pools);

@@ -52,7 +52,7 @@ u32 CombinerOp(const Tuple& fields) {
 
 void CheckMaterial(Reader& in, const retro::SMaterialBinding& mat, bool echoes,
                    const std::vector< u32 >& textures, const retro::CResourceNames& names) {
-  Check(in.readUint32Big() == (echoes ? 0x14082u : 0x11083u), "material flags");
+  Check(in.readUint32Big() == (echoes ? 0x34082u : 0x31083u), "material flags");
   Check(in.readUint32Big() == mat.textures.size(), "texture binding count");
   for (const auto& ref : mat.textures) {
     const auto id = textures.at(in.readUint32Big());
@@ -92,13 +92,25 @@ void CheckMaterial(Reader& in, const retro::SMaterialBinding& mat, bool echoes,
               in.readUByte() == Enum(order[0], "TexCoordId"),
           "TEV order");
   }
-  Check(in.readUint32Big() == mat.tcg.size(), "generator count");
-  for (auto gen : mat.tcg) {
-    const auto flags = u32(gen.type) | u32(gen.source) << 4 | (u32(gen.matrix) - 30) << 9 |
-                       u32(gen.normalize) << 14 | (u32(gen.postMatrix) - 64) << 15;
-    Check(in.readUint32Big() == flags, "native TCG differs from binding");
+  Check(in.readUint32Big() == mat.uvSlots.size(), "UV slot count");
+  for (const auto& slot : mat.uvSlots) {
+    const u32 matrix = slot.animationIndex ? 3 * *slot.animationIndex : 30;
+    const bool project =
+        slot.animationIndex && mat.animations.at(*slot.animationIndex).mode ==
+                                   retro::EUVAnimationMode::ModelRelativeProjection;
+    const u32 flags = u32(slot.type) | u32(slot.source) << 4 | matrix << 9 | u32(project) << 14 |
+                      (project ? matrix : 61u) << 15;
+    Check(in.readUint32Big() == flags, "native UV slot differs from binding");
   }
-  Check(in.readUint32Big() == 4 && in.readUint32Big() == 0, "UV animation count");
+  const auto animationBytes = in.readUint32Big();
+  const auto start = in.position();
+  Check(in.readUint32Big() == mat.animations.size(), "UV animation count");
+  for (const auto& animation : mat.animations) {
+    Check(in.readUint32Big() == u32(animation.mode), "native UV animation mode");
+    for (float value : animation.parameters)
+      Check(in.readFloatBig() == value, "native UV animation parameter");
+  }
+  Check(in.position() - start == animationBytes, "UV animation table size");
 }
 
 void CheckObject(const fs::path& root, bool echoes,
@@ -180,10 +192,79 @@ void CheckObject(const fs::path& root, bool echoes,
   Check(in.position() == bytes.size() && !in.hasError(), "incorrect CMDL extent");
 }
 
+using Document = chirp::text::ChirpTextDocument;
+
+Value& MaterialPaths(Document& doc) {
+  for (auto& block : doc.mUserData)
+    if (block.mNamespaceName == "retro")
+      for (auto& field : block.mFields)
+        if (field.mName == "materialSets")
+          return field.mValue;
+  throw std::runtime_error("model has no materialSets");
+}
+
+void Write(const fs::path& file, const Document& doc) {
+  std::ofstream out(file);
+  retro::WriteDocument(out, doc);
+  Check(bool(out), "write CHIRM");
+}
+
+void CheckSetOrder(Document model, const fs::path& root, const fs::path& output) {
+  std::vector< std::string > expected;
+  Tuple paths;
+  for (unsigned i = 0; i < 12; ++i) {
+    expected.push_back(i % 3 ? "$/Default.chirm" : "$/Alternate.chirm");
+    paths.emplace_back(expected.back());
+  }
+  model.mUserData.back().mFields.push_back({"label", Value(std::string("Panel")), {}});
+  auto source = output / "ordered.chirm";
+  auto destination = output / "ordered.chirb";
+  for (bool legacy : {false, true}) {
+    Tuple list;
+    if (legacy) {
+      for (size_t i = paths.size(); i-- > 0;)
+        list.emplace_back(Tuple{Value(std::to_string(i)), paths[i]});
+    } else
+      list = paths;
+    MaterialPaths(model) = Value(list);
+    Write(source, model);
+    auto binary = retro::Consume(source, root);
+    for (auto order : {athena::Endian::Big, athena::Endian::Little}) {
+      chirp::binary::ChirpBinaryIOOptions options;
+      options.SetEndianness(order);
+      Check(binary.Export(destination, options), "write model");
+      chirp::binary::ChirpBinary restored;
+      Check(restored.Import(destination, options), "read model");
+      auto result = retro::Produce(restored, root);
+      Write(source, result);
+      auto second = retro::Consume(source, root);
+      result = retro::Produce(second, root);
+      const auto& actual = std::get< Tuple >(MaterialPaths(result).mData);
+      Check(actual.size() == expected.size(), "material set count");
+      for (size_t i = 0; i < expected.size(); ++i)
+        Check(std::get< std::string >(actual[i].mData) == expected[i], "material set order");
+      auto* userdata = result.FindSection("userdata");
+      Check(userdata &&
+                std::get< std::string >(
+                    std::get< Tuple >(
+                        std::get< Tuple >(userdata->mRows.at(0).mFields.at(1).mData).at(0).mData)
+                        .at(1)
+                        .mData) == "Panel",
+            "lost other Retro metadata");
+    }
+  }
+}
+
 void Test(const fs::path& root, const fs::path& output) {
   retro::SAssetPools pools;
-  std::array sets = {retro::LoadMaterialSet(root / "Default.chirm", root, pools),
-                     retro::LoadMaterialSet(root / "Alternate.chirm", root, pools)};
+  auto panel = retro::Consume(root / "Panel.chirm", root);
+  auto document = retro::Produce(panel, root);
+  const auto& refs = std::get< Tuple >(MaterialPaths(document).mData);
+  std::array< retro::MaterialSet, 2 > sets;
+  Check(refs.size() == sets.size(), "panel material set count");
+  for (size_t i = 0; i < sets.size(); ++i)
+    sets[i] = retro::LoadMaterialSet(root / std::get< std::string >(refs[i].mData).substr(2), root,
+                                     pools);
   Check(sets[0].size() == 2 && sets[1].size() == 2 && pools.materials.Size() == 3 &&
             pools.tevSetups.Size() == 1 && sets[0][1] == sets[1][1] && sets[0][0] != sets[1][0] &&
             sets[0][0]->setup == sets[1][0]->setup,
@@ -199,6 +280,7 @@ void Test(const fs::path& root, const fs::path& output) {
           "GX texture payload");
   }
   chirp::ChirpTemporaryFolder temp(output);
+  CheckSetOrder(document, root, temp.GetPath());
   for (const auto* file : {"Default.chirm", "Alternate.chirm", "materials/Slate.chirm"}) {
     auto binary = retro::Consume(root / file, root);
     for (auto order : {athena::Endian::Big, athena::Endian::Little}) {
@@ -218,10 +300,13 @@ void Test(const fs::path& root, const fs::path& output) {
         Check(retro::LoadMaterialSet(restored, root, pools) ==
                   sets[std::string_view(file) == "Alternate.chirm"],
               "material references changed in CHIRB");
-      else
-        Check(document.mTypeName == "retro_material" &&
-                  retro::Consume(restored, root).HasSectionType("CUSR"),
+      else {
+        auto setPath = temp.GetPath() / "restored-set.chirm";
+        std::ofstream(setPath) << "retro_material_set\n@retro { materials = (\""
+                               << restored.string() << "\") }\n";
+        Check(retro::LoadMaterialSet(setPath, root, pools).at(0) == sets[0][0],
               "binding round trip");
+      }
     }
   }
 }

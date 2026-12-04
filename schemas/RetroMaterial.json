@@ -60,6 +60,14 @@
     },
     "TCG": {
       "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "RetroTypes.json#/$defs/UVAnimation"
+      }
+    },
+    "uvSlots": {
+      "type": "array",
+      "maxItems": 8,
       "items": {
         "type": "array",
         "prefixItems": [
@@ -70,48 +78,28 @@
             "$ref": "RetroTypes.json#/$defs/TexGenSrc"
           },
           {
-            "$ref": "RetroTypes.json#/$defs/TexMtx"
-          },
-          {
-            "type": "boolean"
-          },
-          {
-            "enum": [
-              64,
-              67,
-              70,
-              73,
-              76,
-              79,
-              82,
-              85,
-              88,
-              91,
-              94,
-              97,
-              100,
-              103,
-              106,
-              109,
-              112,
-              115,
-              118,
-              121,
-              125
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         ],
-        "minItems": 5,
+        "minItems": 3,
         "items": false
-      },
-      "maxItems": 8
+      }
     }
   },
   "required": [
     "TEV",
     "textures",
     "VAT",
-    "TCG"
+    "TCG",
+    "uvSlots"
   ],
   "additionalProperties": false
 }

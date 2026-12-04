@@ -4,8 +4,8 @@ chirp_model
 @retro
 {
     materialSets = (
-        ("0", "$/Default.chirm"),
-        ("1", "$/Alternate.chirm")
+        "$/Default.chirm",
+        "$/Alternate.chirm"
     )
 }
 

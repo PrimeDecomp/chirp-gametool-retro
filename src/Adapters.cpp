@@ -96,6 +96,8 @@ Document LoadDocument(const fs::path& path, const fs::path& root,
   if (document.mTypeName == "retro_texture") {
     ReadTextureReferences(document);
   } else if (!IsMaterialExtension(document.mTypeName)) {
+    if (document.mTypeName == "chirp_model")
+      PackModelMaterialSets(document);
     ValidateDocument(document);
   }
 
@@ -340,6 +342,8 @@ Document BuildDocument(binary::ChirpBinary& binaryFile, const fs::path& root,
   Require(document.mSections.size() == binaryFile.GetSectionCount(),
           "binary contains an unsupported section");
   ValidateDocument(document);
+  if (document.mTypeName == "chirp_model")
+    UnpackModelMaterialSets(document);
 
   for (const auto& [texture, path, level] : images) {
     if (level)

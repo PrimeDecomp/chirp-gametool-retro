@@ -2,16 +2,21 @@ retro_material
 
 # Texture slots, vertex descriptors and generators belong to this binding.
 # VAT rows give the attribute, descriptor, component size, storage type and fractional bits.
-# Each TCG row selects its type, source, matrix, normalize flag and post-matrix.
-# GX post-matrix 125 selects the identity transform.
+# TCG rows name this material's UV animations. Each UV slot selects one by name.
 @retro
 {
     TEV      = "$/materials/SampleTexture.chirm"
-    textures = ("$/textures/Chalk.chirm")
+    textures = ("$/textures/Chalk.chirm", "$/textures/Slate.chirm")
     VAT      = (
         (Position, Index16, PositionXyz, Float, 0),
         (Normal, Index16, NormalXyz, Float, 0),
         (TexCoord0, Index16, TexCoordSt, Float, 0)
     )
-    TCG      = ((Mtx_3_4, Tex_0, TexMtx_Identity, false, 125))
+    TCG = (
+        ("Project", ModelRelativeProjection, ())
+    )
+    uvSlots = (
+        (Mtx_3_4, Normal, "Project"),
+        (Mtx_3_4, Tex_0, null)
+    )
 }

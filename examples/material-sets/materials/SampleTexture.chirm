@@ -8,7 +8,7 @@ chirp_material
 %materials%
 count 1
 
-# This material samples texture slot zero and writes its color and alpha to TevPrev.
+# Multiply two texture samples. Map zero uses UV slot one, and map one uses UV slot zero.
 # Quoted strings name resources. Bare names select GX enum values.
 # Commas separate fields. Parentheses group records and lists, including
 # single-element lists such as ("Checker").
@@ -28,7 +28,33 @@ count 1
         (
             (Zero, Zero, Zero, TexColor, Add, Bias_0, Scale_1, true, TevPrev),
             (Zero, Zero, Zero, TexAlpha, Add, Bias_0, Scale_1, true, TevPrev),
-            (TexCoord_0, TexMap_0, Color_0),
+            (TexCoord_1, TexMap_0, Color_0),
+            (
+                KColorSel_8_8, KAlphaSel_8_8, SwapSel_0, SwapSel_0,
+                (
+                    (0, 0, 0, 0),
+                    (0, 0, 0, 0),
+                    (0, 0, 0, 0),
+                    (0, 0, 0, 0)
+                ),
+                (
+                    (255, 255, 255, 255),
+                    (255,   0,   0, 255),
+                    (  0, 255,   0, 255),
+                    (  0,   0, 255, 255)
+                ),
+                (
+                    (Red,   Green, Blue,  Alpha),
+                    (Red,   Red,   Red,   Alpha),
+                    (Green, Green, Green, Alpha),
+                    (Blue,  Blue,  Blue,  Alpha)
+                )
+            )
+        ),
+        (
+            (Zero, Color_Prev, TexColor, Zero, Add, Bias_0, Scale_1, true, TevPrev),
+            (Zero, Alpha_Prev, TexAlpha, Zero, Add, Bias_0, Scale_1, true, TevPrev),
+            (TexCoord_0, TexMap_1, Color_0),
             (
                 KColorSel_8_8, KAlphaSel_8_8, SwapSel_0, SwapSel_0,
                 (
