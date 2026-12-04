@@ -4,7 +4,7 @@ retro_material_set
 @retro
 {
     materials = (
-        "$/materials/ChalkWide.chirm",
+        "$/materials/ChalkSingleUV.chirm",
         "$/materials/Chalk.chirm"
     )
 }

@@ -132,8 +132,20 @@ void CheckObject(const fs::path& root, bool echoes,
   }
   auto model = retro::Consume(root / "Panel.chirm", root);
   auto& meshes = model.GetSection< chirp::binary::ChirpBinaryGeo >("CGEO")->GetMeshes();
-  for (unsigned i = 2; i < 7; ++i)
-    in.seek(sizes[i], athena::SeekOrigin::Current);
+  auto* attributes = model.GetSection< chirp::binary::ChirpBinaryVat >("CVAT");
+  auto checkArray = [&](unsigned section, gx::VtxAttribute attr, unsigned components) {
+    const auto start = in.position();
+    for (const auto& entry : attributes->GetVertexAttribute(attr)->GetData())
+      for (unsigned i = 0; i < components; ++i)
+        Check(in.readFloatBig() == entry[i], "native vertex array differs from CVAT");
+    in.seekAlign32();
+    Check(in.position() == start + sizes[section], "vertex array section size");
+  };
+  checkArray(2, gx::VtxAttribute::Position, 3);
+  checkArray(3, gx::VtxAttribute::Normal, 3);
+  Check(sizes[4] == 0, "unexpected color array");
+  checkArray(5, gx::VtxAttribute::TexCoord0, 2);
+  Check(sizes[6] == 0, "unexpected short UV array");
   Check(in.readUint32Big() == meshes.size(), "surface count");
   const auto firstEnd = in.readUint32Big(), lastEnd = in.readUint32Big();
   in.seekAlign32();
