@@ -36,10 +36,12 @@ Document ReadPrimeAsset(std::string_view type, std::span< const u8 > input,
                         const RefResolver& resolve, const PartCallback& part = {});
 std::vector< u8 > CookPrimeAsset(const Document& doc,
                                  const std::function< void(const Value&) >& visit = {});
-Document CompilePrimeModel(const Document& model, const fs::path& root);
+enum class EPrimeCookTarget { GameCube, Trilogy };
+Document CompilePrimeModel(const Document& model, const fs::path& root, EPrimeCookTarget target);
 Document ReadProjectDocument(const fs::path& path, const fs::path& root);
 void CookPrimePak(const Document& doc, const fs::path& project,
-                  const std::optional< fs::path >& animationSource, std::ostream& output);
+                  const std::optional< fs::path >& animationSource, EPrimeCookTarget target,
+                  std::ostream& output);
 binary::ChirpBinary EncodePrime(const Document& doc);
 Document DecodePrime(binary::ChirpBinary& file, const fs::path&, std::string_view type);
 } // namespace retro

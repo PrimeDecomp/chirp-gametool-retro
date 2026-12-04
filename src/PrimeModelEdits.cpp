@@ -351,11 +351,19 @@ void OptimizeDraws(Encoding& packed, std::span< const GxCorner > corners, size_t
 }
 
 class SurfaceGeometry {
+  EPrimeCookTarget target;
   std::vector< bool > seen;
   Vector positionSum{}, normalSum{};
   size_t positionCount = 0, triangleCount = 0;
 
-  static Vector Unit(const Vector& v) {
+  Vector Unit(const Vector& v) const {
+    if (target == EPrimeCookTarget::Trilogy) {
+      const float squared = std::fma(v[2], v[2], std::fma(v[1], v[1], v[0] * v[0]));
+      if (squared == 0)
+        return {};
+      const float invLength = 1.f / std::sqrt(squared);
+      return {v[0] * invLength, v[1] * invLength, v[2] * invLength};
+    }
     const float squared =
         static_cast< float >(double(v[0]) * v[0] + double(v[1]) * v[1] + double(v[2]) * v[2]);
     if (squared == 0)
@@ -365,7 +373,7 @@ class SurfaceGeometry {
   }
 
 public:
-  explicit SurfaceGeometry(size_t positions) : seen(positions) {}
+  SurfaceGeometry(size_t positions, EPrimeCookTarget target) : target(target), seen(positions) {}
   void Position(size_t index, const Vector& p) {
     if (seen[index])
       return;
@@ -375,13 +383,20 @@ public:
       positionSum[axis] += p[axis];
   }
   void Triangle(const std::array< Vector, 3 >& p) {
-    // The first edge is stored as a float vector. Keep the second subtraction
-    // wide through the determinant, then round the three cross components.
-    Vector first, cross;
-    std::array< double, 3 > second;
+    ++triangleCount;
+    if (p[0] == p[1] || p[1] == p[2] || p[2] == p[0])
+      return;
+    // GameCube rounds only X and Y of the first edge before taking the cross
+    // product. Trilogy rounds all components of both edges.
+    std::array< double, 3 > first, second;
+    Vector cross;
     for (size_t i = 0; i < 3; ++i) {
-      first[i] = p[1][i] - p[0][i];
+      first[i] = double(p[1][i]) - p[0][i];
       second[i] = double(p[2][i]) - p[0][i];
+      if (i < 2 || target == EPrimeCookTarget::Trilogy)
+        first[i] = static_cast< float >(first[i]);
+      if (target == EPrimeCookTarget::Trilogy)
+        second[i] = static_cast< float >(second[i]);
     }
     for (size_t i = 0; i < 3; ++i) {
       auto j = (i + 1) % 3, k = (i + 2) % 3;
@@ -390,7 +405,6 @@ public:
     auto face = Unit(cross);
     for (size_t i = 0; i < 3; ++i)
       normalSum[i] += face[i];
-    ++triangleCount;
   }
   Vector Center() const {
     return positionCount ? Vector{positionSum[0] / positionCount, positionSum[1] / positionCount,
@@ -400,8 +414,15 @@ public:
   Vector Normal() const {
     if (!triangleCount)
       return {1, 0, 0};
-    const Vector mean{normalSum[0] / triangleCount, normalSum[1] / triangleCount,
-                      normalSum[2] / triangleCount};
+    Vector mean = normalSum;
+    if (target == EPrimeCookTarget::Trilogy) {
+      const float invCount = 1.f / float(triangleCount);
+      for (float& component : mean)
+        component *= invCount;
+    } else {
+      for (float& component : mean)
+        component /= float(triangleCount);
+    }
     constexpr float epsilon = std::numeric_limits< float >::epsilon();
     if (std::ranges::all_of(mean, [](float component) { return std::abs(component) < epsilon; }))
       return {1, 0, 0};
@@ -447,13 +468,14 @@ Tuple WriteDraws(std::span< const GxCorner > corners, const Encoding& authored, 
 }
 
 void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
-             const std::vector< PrimeSlot >& slots, size_t material, size_t first, size_t count) {
+             const std::vector< PrimeSlot >& slots, size_t material, size_t first, size_t count,
+             EPrimeCookTarget target) {
   auto slot = slots.at(material);
   Require(!slot.packedUv || geometry.fixedNormals || !(slot.descriptor & 12),
           "GX format 2 requires fixed-point normals when normals are enabled");
   const u32 format = slot.packedUv ? 2 : geometry.fixedNormals ? 1 : 0;
   auto layout = Descriptor(AsTuple(mesh.at(4)), slot.descriptor);
-  SurfaceGeometry surface(geometry.positions.size());
+  SurfaceGeometry surface(geometry.positions.size(), target);
   Encoding authored;
   size_t vertexBytes = 0;
   for (const auto& field : layout)
@@ -495,7 +517,7 @@ void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
 }
 } // namespace
 
-Document CompilePrimeModel(const Document& model, const fs::path& root) {
+Document CompilePrimeModel(const Document& model, const fs::path& root, EPrimeCookTarget target) {
   auto fields = Metadata(model);
   Require(fields.contains("materialSets"),
           "cooking a Prime model requires its materialSets references");
@@ -539,7 +561,7 @@ Document CompilePrimeModel(const Document& model, const fs::path& root) {
       return it != overrides.end() ? it->second : Index(AsString(mesh.at(1)));
     };
     if (draws.empty()) {
-      Surface(surfaces, geo, mesh, slots, material(0), 0, 0);
+      Surface(surfaces, geo, mesh, slots, material(0), 0, 0, target);
       continue;
     }
     for (size_t first = 0; first < draws.size();) {
@@ -547,7 +569,7 @@ Document CompilePrimeModel(const Document& model, const fs::path& root) {
       auto end = first + 1;
       while (end < draws.size() && material(end) == slot)
         ++end;
-      Surface(surfaces, geo, mesh, slots, slot, first, end - first);
+      Surface(surfaces, geo, mesh, slots, slot, first, end - first, target);
       first = end;
     }
   }

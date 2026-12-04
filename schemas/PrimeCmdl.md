@@ -15,16 +15,31 @@ choosing the smaller 32-byte-aligned display list. Ties favor fewer commands,
 then fewer unpadded bytes, then the authored batches. Both encodings preserve
 triangle order, winding and enabled corner attributes.
 
-The surface center is the arithmetic mean of its referenced position indices.
-Each index contributes once, in first-corner order, even across UV seams.
-The surface normal gives each triangle equal weight. For vertices A, B and C,
-the cooker rounds B − A to f32, keeps C − A in f64 through the cross product,
-then rounds the cross product to f32. Normalization rounds the squared length
-to f32 before taking its square root and dividing in f64. Both the center and
-the mean of the unit face normals accumulate in f32. The cooker normalizes
-the mean direction twice, rounding the components after each normalization.
-An empty surface or a mean with every component below f32 epsilon in absolute
-value uses the positive X axis.
+For surface normals, each triangle contributes its unit face normal. A triangle
+with a repeated vertex contributes zero to the sum and still counts towards
+the average. The cooker accumulates in draw order and normalizes the mean
+twice, rounding the components to f32 after each normalization. An empty
+surface or a mean with every component below f32 epsilon in absolute value
+uses the positive X axis.
+
+The `cook` command defaults to `--target gamecube`. Use `--target trilogy`
+for assets authored for the Trilogy release, including the new RS5 interface
+models. The target also applies to canonical models reached through a PAK
+manifest. The same CHIRM can be cooked for either target.
+
+| Calculation | GameCube | Trilogy |
+| --- | --- | --- |
+| Edges of the triangle (A, B, C) | Round X and Y of B − A to f32. Keep its Z component and all of C − A in f64 through the determinant. | Round both edge vectors to f32 before evaluating the determinant in f64. |
+| Unit direction | Round the cross product to f32. Sum the component squares in f64, round the squared length to f32, and divide by its f64 square root. | Round the cross product to f32. Accumulate X², Y² and Z² using two fused multiply-adds, take the f32 square root and multiply by its f32 reciprocal. |
+| Mean face normal | Divide the f32 component sums by the triangle count. | Multiply the f32 component sums by the f32 reciprocal of the triangle count. |
+
+To compare the geometry-derived normals against local PAKs, run the corpus test
+once for each target. It reads the native normals only for the byte comparison.
+
+```sh
+python3 tests/PrimeSurfaceNormals.py ./retro-chirp --target gamecube Metroid1.pak Metroid2.pak
+python3 tests/PrimeSurfaceNormals.py ./retro-chirp --target trilogy RS5.pak
+```
 
 Model flags can be edited directly in the canonical CHIRM. For example, the
 Varia Suit uses `modelFlags = 0x1 | 0x4`. The Retro reader also recognizes

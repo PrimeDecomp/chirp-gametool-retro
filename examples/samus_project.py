@@ -181,7 +181,7 @@ def generate_models():
                     draws = [(corners[0], corners[i - 1], corners[i]) for i in range(2, count)]
                 else:
                     raise ValueError((op, count, character))
-                draws = [t for t in draws if len({v[0] for v in t}) == 3]
+                # Repeated corners contribute a zero-area face to the surface average.
                 triangle_count += len(draws)
                 if draws:
                     primitives.append(list(itertools.chain.from_iterable(draws)))

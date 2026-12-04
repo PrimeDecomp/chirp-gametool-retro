@@ -29,9 +29,9 @@ def test(tool, root):
     shutil.rmtree(root / "native")
     model = root / "Panel.chirm"
 
-    def cook(label, source=model):
+    def cook(label, source=model, *options):
         out = root / f"{label}.CMDL"
-        subprocess.run([tool, "cook", source, out, "--project-root", root], check=True)
+        subprocess.run([tool, "cook", source, out, "--project-root", root, *options], check=True)
         return split_cmdl(out.read_bytes())
 
     def edit(path, before, after):
@@ -96,13 +96,22 @@ def test(tool, root):
     assert all(math.isclose(x, y, abs_tol=1e-7) for x, y in
                zip(struct.unpack_from(">fff", lower, 32), (0.0, 2**-0.5, 2**-0.5)))
 
-    # These faces distinguish a rounded second edge and a single final normalization.
+    # The edge subtractions, squared length and final rounding differ by target.
     skewed = root / "skewed.chirm"
     skewed.write_text(folded.read_text().replace(
         "((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 0, 4))",
-        "((-4.2, -3.5, -7.6), (6.3, -0.7, 4.4), (-6.9, 1.5, 7.0), (-4.9, 4.6, -4.2))", 1))
-    _, variants, sections = cook("skewed", skewed)
-    assert sections[variants + 5][32:44] == bytes.fromhex("3f20c84b bf2bf7c8 bec91e12")
+        "((7, -7, 7.2), (-0.1, -3.8, 6.3), (-6.8, -5.4, -2.1), (1.5, -1.3, -1.3))", 1))
+    repeated = root / "repeated.chirm"
+    repeated.write_text(skewed.read_text().replace(
+        "(3, 0, 3), (1, 0, 0)))", "(3, 0, 3), (1, 0, 0), (3, 0, 3), (1, 0, 0), (1, 0, 0)))", 1))
+    for target, regular, degenerate in (
+        ("gamecube", "bd9eeb7a 3dda5dc6 3f7dc3aa", "bd9eeb7a 3dda5dc7 3f7dc3a9"),
+        ("trilogy", "bd9eeb6d 3dda5dc9 3f7dc3ab", "bd9eeb6d 3dda5dc8 3f7dc3ab"),
+    ):
+        for source, normal in ((skewed, regular), (repeated, degenerate)):
+            _, variants, sections = cook(source.stem + "-" + target, source, "--target", target)
+            assert sections[variants + 5][32:44] == bytes.fromhex(normal)
+    assert cook("default-skewed", skewed) == cook("explicit-skewed", skewed, "--target", "gamecube")
 
     # Pass through canonical CHIRB. The two variants and their links survive.
     for endian in ("big", "little"):

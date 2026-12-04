@@ -21,6 +21,7 @@ void Align(std::ostream& out) {
 
 class CPakCook {
   const fs::path& m_root;
+  EPrimeCookTarget m_target;
   const std::optional< fs::path >& m_animations;
   std::map< std::string, SObjectTag > m_names;
   std::map< SObjectTag, std::vector< u8 > > m_payloads;
@@ -73,7 +74,7 @@ class CPakCook {
     } else {
       auto child = ReadProjectDocument(path, m_root);
       if (tag.type == "CMDL" && child.mTypeName == "chirp_model")
-        child = CompilePrimeModel(child, m_root);
+        child = CompilePrimeModel(child, m_root, m_target);
       if (tag.type == "CINF" && child.mTypeName == "chirp_armature")
         child = PrimeSkeleton(child);
       if (tag.type == "CSKR")
@@ -92,8 +93,9 @@ class CPakCook {
   }
 
 public:
-  CPakCook(const fs::path& root, const std::optional< fs::path >& animations)
-  : m_root(root), m_animations(animations) {}
+  CPakCook(const fs::path& root, const std::optional< fs::path >& animations,
+           EPrimeCookTarget target)
+  : m_root(root), m_target(target), m_animations(animations) {}
   void Cook(const Document& pak, std::ostream& out) {
     Require(pak.mTypeName == "retro_pak" && pak.mUserData.empty() && pak.mIncludes.empty() &&
                 pak.mSections.size() == 1,
@@ -161,9 +163,10 @@ public:
 };
 } // namespace
 void CookPrimePak(const Document& doc, const fs::path& root,
-                  const std::optional< fs::path >& animations, std::ostream& out) {
+                  const std::optional< fs::path >& animations, EPrimeCookTarget target,
+                  std::ostream& out) {
   auto typed = doc;
   ConvertMixedLinks(typed, false);
-  CPakCook(root, animations).Cook(typed, out);
+  CPakCook(root, animations, target).Cook(typed, out);
 }
 } // namespace retro

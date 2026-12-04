@@ -32,6 +32,7 @@ struct SOptions {
   std::optional< fs::path > animationSource;
   std::optional< std::string > assetId;
   std::optional< retro::PrimeIdentity > identity;
+  retro::EPrimeCookTarget target = retro::EPrimeCookTarget::GameCube;
   athena::Endian byteOrder = athena::Endian::Little;
 };
 
@@ -44,7 +45,8 @@ SOptions ParseArguments(int argc, char** argv) {
         "RetroCmdl|RetroCinf|RetroCskr|RetroDgrp|RetroEvnt|RetroAncsPart] "
         "[--texture-definition CHIRM] [--name-map JSON [--asset-id HEX]]\n"
         "       retro-chirp cook INPUT.chirm OUTPUT.{ANCS,CMDL,CINF,CSKR,DGRP,EVNT,TXTR,PAK} "
-        "[--project-root DIR] [--animation-source DIR]\n       retro-chirp uncook-paks "
+        "[--project-root DIR] [--animation-source DIR] [--target gamecube|trilogy]\n       "
+        "retro-chirp uncook-paks "
         "OUTPUT_PROJECT INPUT.pak... [--name-map JSON]\n       retro-chirp uncook-asset "
         "OUTPUT_PROJECT INPUT.pak TYPE HEX_ID [EXTRA.pak...] [--name-map JSON]");
   }
@@ -100,6 +102,13 @@ SOptions ParseArguments(int argc, char** argv) {
       } else {
         throw std::invalid_argument("expected --endian big or little");
       }
+    } else if (flag == "--target" && options.command == ECommand::Cook) {
+      if (value == "gamecube")
+        options.target = retro::EPrimeCookTarget::GameCube;
+      else if (value == "trilogy")
+        options.target = retro::EPrimeCookTarget::Trilogy;
+      else
+        throw std::invalid_argument("expected --target gamecube or trilogy");
     } else if (flag == "--animation-source" && options.command == ECommand::Cook) {
       options.animationSource = fs::canonical(value);
     } else if (flag == "--name-map" && options.command == ECommand::Consume) {
@@ -194,14 +203,14 @@ void ConvertFile(const SOptions& options) {
       retro::CookPrimeTxtr(options.inputPath, options.projectRoot, output);
     else if (ext == ".PAK")
       retro::CookPrimePak(retro::ReadProjectDocument(options.inputPath, options.projectRoot),
-                          options.projectRoot, options.animationSource, output);
+                          options.projectRoot, options.animationSource, options.target, output);
     else {
       auto doc = retro::ReadProjectDocument(options.inputPath, options.projectRoot);
       auto type = "retro_" + ext.substr(1);
       std::ranges::transform(type, type.begin(),
                              [](unsigned char c) { return char(std::tolower(c)); });
       if (type == "retro_cmdl" && doc.mTypeName == "chirp_model")
-        doc = retro::CompilePrimeModel(doc, options.projectRoot);
+        doc = retro::CompilePrimeModel(doc, options.projectRoot, options.target);
       if (type == "retro_cinf" && doc.mTypeName == "chirp_armature")
         doc = retro::PrimeSkeleton(doc);
       if (type == "retro_cskr")
