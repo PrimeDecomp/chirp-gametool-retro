@@ -210,7 +210,9 @@ def generate_models():
         sets = folder + '/Default.chirm'
         if not project_path(sets).is_file():
             raise FileNotFoundError(sets)
-        value = userdata('chirp_model', materialSets=[quote(sets)]) + section('vertex_attributes', rows) + section('meshes', meshes) + joints + '%skin%\ncount 1\n%{\n' + format_value(weights) + ',\n' + format_value(inverse_bind) + '\n}%\n'
+        layout_path = cooked_path + '.layout.chirm'
+        project_path(document).rename(project_path(layout_path))
+        value = userdata('chirp_model', materialSets=[quote(sets)], nativeModel=quote(layout_path)) + section('vertex_attributes', rows) + section('meshes', meshes) + joints + '%skin%\ncount 1\n%{\n' + format_value(weights) + ',\n' + format_value(inverse_bind) + '\n}%\n'
         save(document, value)
         models[character] = [document, n, len(meshes), triangle_count, len(materials), len(tex)]
         print(character, models[character], flush=True)

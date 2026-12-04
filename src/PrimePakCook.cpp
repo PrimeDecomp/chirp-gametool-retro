@@ -71,6 +71,8 @@ class CPakCook {
       bytes.assign(data.begin(), data.end());
     } else {
       auto child = ReadProjectDocument(path, m_root);
+      if (tag.type == "CMDL" && child.mTypeName == "chirp_model")
+        child = ApplyPrimeModelEdits(child, m_root);
       auto expected = "retro_" + tag.type.toString();
       for (char& c : expected)
         c = std::tolower(static_cast< unsigned char >(c));

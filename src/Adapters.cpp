@@ -285,7 +285,7 @@ void FormatChirm(const fs::path& path, std::ostream& output) {
     return;
   auto doc = ParseSource(path, true);
   ConvertMixedLinks(doc, true);
-  if (IsPrimeDocument(doc.mTypeName) && doc.mTypeName != "retro_dgrp")
+  if (doc.mTypeName == "retro_ancs" || doc.mTypeName == "retro_ancs_part")
     for (auto& section : doc.mSections)
       for (auto& row : section.mRows)
         for (auto& value : row.mFields)
@@ -431,6 +431,7 @@ CDocumentFactory RegisterRetroDocuments() {
   factory.RegisterDocument("retro_ancs", {chirp::FourCC("RACS")}, {}, DecodePrime);
   factory.RegisterDocument("retro_evnt", {chirp::FourCC("REVT")}, {}, DecodePrime);
   factory.RegisterDocument("retro_cinf", {chirp::FourCC("RCIN")}, {}, DecodePrime);
+  factory.RegisterDocument("retro_cmdl", {chirp::FourCC("RCMD")}, {}, DecodePrime);
   factory.RegisterDocument("retro_cskr", {chirp::FourCC("RCSK")}, {}, DecodePrime);
   factory.RegisterDocument("retro_dgrp", {chirp::FourCC("RDGP")}, {}, DecodePrime);
   for (const std::string type : {"retro_material", "retro_material_set"})

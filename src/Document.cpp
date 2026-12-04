@@ -36,6 +36,8 @@ std::string QuoteString(std::string_view text) {
 
 std::string FormatValue(const Value& value, unsigned depth, bool named = false);
 
+std::string FormatLayout(const Value& value, unsigned depth, std::string_view layout);
+
 std::string_view Guide(std::string_view key) {
   auto it = kFieldGuide.find(key);
   return it == kFieldGuide.end() ? std::string_view{} : it->second;
@@ -89,7 +91,10 @@ std::string FormatValue(const Value& value, unsigned depth, bool named) {
   if (named) {
     if (auto key = PairKey(value); !key.empty()) {
       const auto& field = AsTuple(value);
-      return "(" + QuoteString(key) + ", " + FormatValue(field[1], depth, named) + ")";
+      const auto contents = key == "tevStages"      ? FormatLayout(field[1], depth, "nativeTEV[]")
+                            : key == "uvAnimations" ? FormatLayout(field[1], depth, "nativeUV[]")
+                                                    : FormatValue(field[1], depth, named);
+      return "(" + QuoteString(key) + ", " + contents + ")";
     }
   }
   return std::visit(
@@ -123,6 +128,21 @@ struct FieldLayout {
 };
 
 const std::map< std::string_view, std::vector< FieldLayout > > kLayouts = {
+    {"nativeTEV",
+     {{"Packed GX color inputs."},
+      {"Packed GX alpha inputs."},
+      {"Packed GX color combine operation."},
+      {"Packed GX alpha combine operation."},
+      {"Reserved stage byte."},
+      {"Konst alpha selector."},
+      {"Konst color selector."},
+      {"Rasterized color channel."},
+      {"Reserved texture-order field."},
+      {"Texture map slot."},
+      {"Texture coordinate index."}}},
+    {"nativeUV", {{"Native UV animation mode."}, {"Parameters in native mode order."}}},
+    {"nativeDraw",
+     {{"GX primitive opcode and vertex format."}, {"Corners in native vertex descriptor order."}}},
     {"stage",
      {{"RGB combiner.", "combiner"},
       {"Alpha combiner.", "combiner"},
@@ -339,6 +359,8 @@ void WriteDocument(std::ostream& out, const Document& document) {
         std::string_view layout;
         if (section.mName == "materials" && i < std::size(materialLayouts))
           layout = materialLayouts[i];
+        if (section.mName == "surfaces" && i == 7)
+          layout = "nativeDraw[]";
         if (section.mName == "meshes" && i == 4)
           layout = "descriptor[]";
         auto value = layout.empty() ? FormatValue(row.mFields[i], 1, named)

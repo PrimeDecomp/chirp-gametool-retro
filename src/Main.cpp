@@ -40,9 +40,9 @@ SOptions ParseArguments(int argc, char** argv) {
         "usage: retro-chirp format|produce|consume INPUT OUTPUT [--project-root "
         "DIR] [--endian big|little] [--format "
         "Model|Texture|Material|Armature|RetroTexture|RetroMaterial|RetroMaterialSet|RetroAncs|"
-        "RetroCinf|RetroCskr|RetroDgrp|RetroEvnt|RetroAncsPart] "
+        "RetroCmdl|RetroCinf|RetroCskr|RetroDgrp|RetroEvnt|RetroAncsPart] "
         "[--texture-definition CHIRM] [--name-map JSON [--asset-id HEX]]\n"
-        "       retro-chirp cook INPUT.chirm OUTPUT.{ANCS,CINF,CSKR,DGRP,EVNT,TXTR,PAK} "
+        "       retro-chirp cook INPUT.chirm OUTPUT.{ANCS,CMDL,CINF,CSKR,DGRP,EVNT,TXTR,PAK} "
         "[--project-root DIR] [--animation-source DIR]\n       retro-chirp uncook-paks "
         "OUTPUT_PROJECT INPUT.pak... [--name-map JSON]\n       retro-chirp uncook-asset "
         "OUTPUT_PROJECT INPUT.pak TYPE HEX_ID [EXTRA.pak...] [--name-map JSON]");
@@ -72,9 +72,10 @@ SOptions ParseArguments(int argc, char** argv) {
     for (char& c : extension)
       c = static_cast< char >(std::toupper(static_cast< unsigned char >(c)));
     if (extension != ".TXTR" && extension != ".ANCS" && extension != ".DGRP" &&
-        extension != ".CSKR" && extension != ".CINF" && extension != ".EVNT" && extension != ".PAK")
-      throw std::invalid_argument(
-          "cook expects a Prime .TXTR, .ANCS, .DGRP, .CSKR, .CINF, .EVNT or .PAK output file");
+        extension != ".CMDL" && extension != ".CSKR" && extension != ".CINF" &&
+        extension != ".EVNT" && extension != ".PAK")
+      throw std::invalid_argument("cook expects a Prime .TXTR, .ANCS, .CMDL, .DGRP, .CSKR, .CINF, "
+                                  ".EVNT or .PAK output file");
   }
   const auto& documentPath =
       options.command == ECommand::Consume ? options.outputPath : options.inputPath;
@@ -119,6 +120,8 @@ SOptions ParseArguments(int argc, char** argv) {
         options.documentType = "retro_ancs_part";
       else if (value == "RetroCinf")
         options.documentType = "retro_cinf";
+      else if (value == "RetroCmdl")
+        options.documentType = "retro_cmdl";
       else if (value == "RetroCskr")
         options.documentType = "retro_cskr";
       else if (value == "RetroEvnt")
@@ -196,6 +199,8 @@ void ConvertFile(const SOptions& options) {
       auto type = "retro_" + ext.substr(1);
       std::ranges::transform(type, type.begin(),
                              [](unsigned char c) { return char(std::tolower(c)); });
+      if (type == "retro_cmdl" && doc.mTypeName == "chirp_model")
+        doc = retro::ApplyPrimeModelEdits(doc, options.projectRoot);
       retro::Require(type == doc.mTypeName, "native output type differs from source document");
       if (doc.mTypeName == "retro_ancs")
         retro::ExpandAncs(doc, options.projectRoot);

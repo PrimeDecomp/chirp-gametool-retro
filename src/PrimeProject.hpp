@@ -35,6 +35,7 @@ Document ReadPrimeAsset(std::string_view type, std::span< const u8 > input,
                         const RefResolver& resolve, const PartCallback& part = {});
 std::vector< u8 > CookPrimeAsset(const Document& doc,
                                  const std::function< void(const Value&) >& visit = {});
+Document ApplyPrimeModelEdits(const Document& model, const fs::path& root);
 Document ReadProjectDocument(const fs::path& path, const fs::path& root);
 void CookPrimePak(const Document& doc, const fs::path& project,
                   const std::optional< fs::path >& animationSource, std::ostream& output);
