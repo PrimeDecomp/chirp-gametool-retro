@@ -19,17 +19,18 @@ void TestEmbeddedPyramid(const fs::path& work) {
   using namespace chirp::gx;
   chirp::ChirpTemporaryFolder dir(work);
   const auto& root = dir.GetPath();
-  ChirpTexture texture("Embedded", 8, 8, TexFmt::I8, PaletteFmt::IA8, 3, TexWrapMode::Clamp,
+  ChirpTexture texture("Embedded", 8, 8, TexFmt::I8, PaletteFmt::IA8, 4, TexWrapMode::Clamp,
                        TexWrapMode::Clamp, TexFilter::Near, TexFilter::Near, Anisotropy::Aniso_1,
                        0.f, 2.f, 0.f, false, false);
   // The base and 4x4 mip contain black. The authored 2x2 mip has a white first texel.
-  texture.GetImageData().resize(128);
+  // The final black 1x1 is reproducible only from the root.
+  texture.GetImageData().resize(160);
   texture.GetImageData()[96] = 0xff;
   texture.ExportImage(root / "Embedded.tga");
   {
     std::ofstream out(root / "Embedded.chirm");
     out << "chirp_texture\n%textures%\ncount 1\n"
-           "%{ \"Embedded\", 8, 8, 0, 3, I8, IA8, Clamp, Clamp, Near, Near, Aniso_1, "
+           "%{ \"Embedded\", 8, 8, 0, 4, I8, IA8, Clamp, Clamp, Near, Near, Aniso_1, "
            "false, false, 0.0, 2.0, 0.0, \"$/Embedded.tga\" }%\n";
   }
   const auto manifest = root / "manifest.chirm";
@@ -43,7 +44,8 @@ void TestEmbeddedPyramid(const fs::path& work) {
   retro::WriteDocument(text, doc);
   const auto& levels = std::get< chirp::text::ChirpTextValue::ChirpTextTuple >(
       doc.mSections.front().mRows.front().mFields.back().mData);
-  Check(levels.size() == 3 && std::get< std::string >(levels[1].mData) == "previous" &&
+  Check(levels.size() == 4 && std::get< std::string >(levels[3].mData) == "root" &&
+            std::get< std::string >(levels[1].mData) == "previous" &&
             std::holds_alternative< std::string >(levels[2].mData),
         "incorrect native mip plan");
   const auto roundtrip = root / "round.chirm";
@@ -54,7 +56,7 @@ void TestEmbeddedPyramid(const fs::path& work) {
   auto round = retro::Consume(roundtrip, root);
   auto* recovered =
       round.GetSection< chirp::binary::ChirpBinaryTextures >("CTEX")->GetTexture("Embedded");
-  Check(recovered->GetGeneratedMipMask() == 2 &&
+  Check(recovered->GetGeneratedMipMask() == 10 && recovered->GetRootMipMask() == 8 &&
             recovered->GetImageData() == texture.GetImageData(),
         "explicit mip after a generated level changed");
   texture.GetImageData().resize(97);
@@ -64,7 +66,7 @@ void TestEmbeddedPyramid(const fs::path& work) {
     retro::WriteDocument(out, shortDoc);
   }
   auto rebuilt = retro::LoadRetroTexture(manifest, root);
-  Check(rebuilt.texture.GetMipCount() == 3 &&
+  Check(rebuilt.texture.GetMipCount() == 4 &&
             rebuilt.texture.GetImageData() == texture.GetImageData() &&
             rebuilt.texture.GetImageData().back() == 0xff,
         "stored final 0xFF was lost with partial mip");
