@@ -30,11 +30,28 @@ PyObject* Samples(PyObject*, PyObject* args) {
         auto map = AsEnum< gx::TexMapId >(order.at(1), "TexMapId");
         if (unsigned(map) == 255 || unsigned(coord) == 255)
           continue;
-        auto src = binding->uvSlots.at(unsigned(coord)).source;
+        const auto& uv = binding->uvSlots.at(unsigned(coord));
+        auto src = uv.source;
         if (src < gx::TexGenSrc::Tex_0 || src > gx::TexGenSrc::Tex_7)
           continue;
-        PyRef sample(Py_BuildValue("(si)", binding->textures.at(unsigned(map))->c_str(),
-                                   int(src) - int(gx::TexGenSrc::Tex_0)));
+        PyRef animation;
+        if (uv.animationIndex) {
+          const auto& anim = binding->animations.at(*uv.animationIndex);
+          PyRef parameters(PyList_New(0));
+          if (!parameters)
+            return nullptr;
+          for (float value : anim.parameters) {
+            PyRef number(PyFloat_FromDouble(value));
+            if (!number || PyList_Append(parameters.get(), number.get()) < 0)
+              return nullptr;
+          }
+          animation.reset(Py_BuildValue("(iO)", int(anim.mode), parameters.get()));
+          if (!animation)
+            return nullptr;
+        }
+        PyRef sample(Py_BuildValue("(siO)", binding->textures.at(unsigned(map))->c_str(),
+                                   int(src) - int(gx::TexGenSrc::Tex_0),
+                                   animation ? animation.get() : Py_None));
         if (!sample || PyList_Append(samples.get(), sample.get()) < 0)
           return nullptr;
       }

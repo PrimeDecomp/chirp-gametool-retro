@@ -136,3 +136,33 @@ again = model.import_model(out)
 assert sorted(list(obj["chirm_meshes"]) for obj in again.objects) == [[0, 2], [1]]
 original = chirp_retro.provider.surface_records(model.parse_model(multi.read_text()))
 assert chirp_retro.provider.surface_records(model.parse_model(out.read_text())) == original
+
+panel = model.import_model(examples / "Panel.chirm")
+panel_name = panel.name
+mesh = panel.objects[0].data
+labels = panel["chirm_material_sets"]
+assert [labels[str(i)]["name"] for i in range(2)] == ["$/Default.chirm", "$/Alternate.chirm"]
+face_slots = [p.material_index for p in mesh.polygons]
+default = list(mesh.materials)
+assert len(default) == 2
+assert any(n.type == "VECTOR_ROTATE" for n in default[1].node_tree.nodes)
+scene = bpy.context.scene
+scene.render.fps = 24
+scene.render.fps_base = 1.25
+scene.frame_set(scene.frame_start + 24)
+clock = default[0].node_tree.nodes["Retro animation seconds"]
+assert abs(clock.outputs[0].default_value - 1.25) < 1e-6
+assert bpy.ops.chirm.select_material_set(collection=panel_name, index=1) == {"FINISHED"}
+assert [p.material_index for p in mesh.polygons] == face_slots
+assert all(a != b and a["chirm_binding"] == b["chirm_binding"] for a, b in zip(default, mesh.materials))
+saved = project / "Panel-sets.blend"
+bpy.ops.wm.save_as_mainfile(filepath=str(saved))
+bpy.ops.wm.open_mainfile(filepath=str(saved))
+panel = bpy.data.collections[panel_name]
+assert panel["chirm_active_set"] == 1
+model.export_model(project / "Panel-sets.chirm", panel.objects, panel)
+round_doc = model.parse_model((project / "Panel-sets.chirm").read_text())
+assert round_doc["namespaces"]["retro"]["materialSets"] == ["$/Default.chirm", "$/Alternate.chirm"]
+assert [r[1] for r in model.rows(round_doc, "meshes")] == ["0", "1"]
+assert bpy.ops.chirm.select_material_set(collection=panel_name, index=0) == {"FINISHED"}
+assert [p.material_index for p in panel.objects[0].data.polygons] == face_slots

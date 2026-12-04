@@ -1,9 +1,11 @@
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import bpy
 
 from . import _retro
+from .animation import animate_uv
 
 base = None
 
@@ -43,11 +45,13 @@ class ModelMaterials:
         self.images = {}
         self.masks = {}
         paths = doc["namespaces"].get("retro", {}).get("materialSets", [])
-        self.samples = _retro.samples(paths[0], str(root)) if paths else None
+        self.set_names = list(paths)
+        self.sets = [_retro.samples(path, str(root)) for path in paths]
+        self.renderer = base.MaterialRenderer()
         for _, record in self.ranges.values():
             slot = record["materialIndex"]
             self.masks[slot] = self.masks.get(slot, 0) | record["lightmapChannels"]
-            if record["lightmapChannels"] and self.samples is None:
+            if record["lightmapChannels"] and not self.sets:
                 raise ValueError(f"Surface uses a lightmap but material set for slot {slot} is missing")
 
     def model_groups(self, name):
@@ -89,12 +93,16 @@ class ModelMaterials:
         return default
 
     def material(self, binding):
+        return self.material_for_set(binding, 0)
+
+    def material_for_set(self, binding, index):
         slot = int(binding)
         samples = []
-        if self.samples is not None:
-            if not 0 <= slot < len(self.samples):
+        if self.sets:
+            materials = self.sets[index]
+            if not 0 <= slot < len(materials):
                 raise ValueError(f"Unbound Retro material slot {slot}")
-            for reference, channel in self.samples[slot]:
+            for reference, channel, animation in materials[slot]:
                 if reference not in self.images:
                     with TemporaryDirectory() as folder:
                         filename, wrap_s, wrap_t, mag = _retro.preview_image(reference, str(self.root), folder)
@@ -109,11 +117,16 @@ class ModelMaterials:
                             raise
                     self.images[reference] = (image, wrap_s, wrap_t, mag)
                 image, wrap_s, wrap_t, mag = self.images[reference]
-                samples.append((image, f"TexCoord{channel}", wrap_s, wrap_t, mag))
-            used = {channel for _, channel in self.samples[slot]}
+                transform = None
+                if animation and animation[0] in (2, 3, 4, 5):
+                    mode, params = animation
+                    transform = partial(animate_uv, mode=mode, params=params)
+                samples.append(base.TextureStage(image, f"TexCoord{channel}", wrap_s, wrap_t, mag, transform))
+            used = {channel for _, channel, _ in materials[slot]}
             if any(self.masks.get(slot, 0) & (1 << ch) and ch not in used for ch in range(8)):
                 raise ValueError(f"Material {slot} has no texture stage for its lightmap channel")
-        return base.texture_material(f"Retro material {slot}", samples)
+        name = Path(self.set_names[index]).stem if self.sets else "Retro"
+        return self.renderer.material(f"{name} material {slot}", samples)
 
 def open(doc, root):
     return ModelMaterials(doc, root)
