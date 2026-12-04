@@ -8,7 +8,6 @@ struct STextureReferences {
   std::string texture;
   std::optional< std::string > palette;
   std::optional< size_t > storedImageBytes;
-  std::vector< std::optional< std::string > > mipmaps;
 };
 
 Document MakeTextureDocument(const STextureReferences& refs);

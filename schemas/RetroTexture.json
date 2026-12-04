@@ -13,20 +13,6 @@
     "CGraphicsPalette": {
       "$ref": "#/$defs/chirmPath"
     },
-    "mipmaps": {
-      "type": "array",
-      "maxItems": 15,
-      "items": {
-        "oneOf": [
-          {
-            "$ref": "#/$defs/chirmPath"
-          },
-          {
-            "type": "null"
-          }
-        ]
-      }
-    },
     "storedImageBytes": {
       "type": "integer",
       "minimum": 0,

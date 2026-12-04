@@ -6,7 +6,4 @@ retro_texture
     CTexture         = "$/textures/Checker.chirm"
     CGraphicsPalette = "$/palettes/Shared.chirm"
 
-    # Levels follow the base in order. Keep the authored 4x4 image, then
-    # regenerate 2x2 and 1x1 from the preceding level.
-    mipmaps = ("$/textures/Detail.chirm", null, null)
 }

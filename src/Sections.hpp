@@ -28,6 +28,7 @@ fs::path ResolveProjectPath(const fs::path& root, const std::string& reference);
 struct SImageOutput {
   const gx::ChirpTexture* texture;
   fs::path path;
+  std::optional< unsigned > level;
 };
 
 inline void Require(bool condition, std::string_view message) {

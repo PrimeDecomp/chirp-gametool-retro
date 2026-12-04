@@ -1,6 +1,7 @@
 #include "retro/RetroTexture.hpp"
 #include "libchirp/ChirpTemporaryFolder.hpp"
 #include "libchirp/libchirp.hpp"
+#include "libchirp/section/ChirpBinaryTextures.hpp"
 #include "retro/Adapters.hpp"
 
 #include <algorithm>
@@ -36,12 +37,26 @@ void TestEmbeddedPyramid(const fs::path& work) {
     std::ofstream out(manifest);
     out << "retro_texture\n@retro { CTexture = \"$/Embedded.chirm\" }\n";
   }
-  auto serialized = retro::Consume(manifest, root);
+  auto serialized = retro::Consume(root / "Embedded.chirm", root);
   auto doc = retro::Produce(serialized, root);
   std::ostringstream text;
   retro::WriteDocument(text, doc);
-  Check(text.str().find("mipmaps = (null, \"$/Embedded.chirm\")") != std::string::npos,
-        "failed to distinguish redundant and authored embedded levels");
+  const auto& levels = std::get< chirp::text::ChirpTextValue::ChirpTextTuple >(
+      doc.mSections.front().mRows.front().mFields.back().mData);
+  Check(levels.size() == 3 && std::holds_alternative< std::nullptr_t >(levels[1].mData) &&
+            std::holds_alternative< std::string >(levels[2].mData),
+        "incorrect native mip plan");
+  const auto roundtrip = root / "round.chirm";
+  {
+    std::ofstream out(roundtrip);
+    out << text.str();
+  }
+  auto round = retro::Consume(roundtrip, root);
+  auto* recovered =
+      round.GetSection< chirp::binary::ChirpBinaryTextures >("CTEX")->GetTexture("Embedded");
+  Check(recovered->GetGeneratedMipMask() == 2 &&
+            recovered->GetImageData() == texture.GetImageData(),
+        "explicit mip after a generated level changed");
   texture.GetImageData().resize(97);
   auto shortDoc = retro::DescribeRetroTexture(texture, manifest, root);
   {
@@ -81,8 +96,7 @@ void Test(const fs::path& root, const fs::path& work) {
   auto write = [&](std::optional< size_t > length) {
     std::ofstream file(path);
     file << "retro_texture\n@retro {\nCTexture = \"$/textures/Checker.chirm\"\n"
-         << "CGraphicsPalette = \"$/palettes/Shared.chirm\"\nmipmaps = "
-            "(\"$/textures/Detail.chirm\", null, null)\n";
+         << "CGraphicsPalette = \"$/palettes/Shared.chirm\"\n";
     if (length)
       file << "storedImageBytes = " << *length << '\n';
     file << "}\n";

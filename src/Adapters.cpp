@@ -322,8 +322,11 @@ Document BuildDocument(binary::ChirpBinary& binaryFile, const fs::path& root,
           "binary contains an unsupported section");
   ValidateDocument(document);
 
-  for (const auto& [texture, path] : images) {
-    texture->ExportImage(path);
+  for (const auto& [texture, path, level] : images) {
+    if (level)
+      texture->GetMipImage(*level).ExportImage(path);
+    else
+      texture->ExportImage(path);
   }
   return document;
 }

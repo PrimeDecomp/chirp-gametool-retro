@@ -78,43 +78,4 @@ bool ValidTextureIndices(const chirp::gx::ChirpTexture& image, size_t count) {
   return true;
 }
 
-std::optional< std::vector< u8 > >
-GenerateTextureMip(TexFmt format, unsigned width, unsigned height, std::span< const u8 > previous) {
-  if (previous.size() != TextureLevelSize(format, width, height))
-    return {};
-  const unsigned w = std::max(1u, width / 2);
-  const unsigned h = std::max(1u, height / 2);
-  const auto tile = Layout(format);
-  std::vector< u8 > next(TextureLevelSize(format, w, h));
-  for (unsigned y = 0; y < h; ++y) {
-    for (unsigned x = 0; x < w; ++x) {
-      const unsigned sx = 2 * x, sy = 2 * y;
-      auto src = previous.subspan(TileOffset(tile, width, sx, sy), tile.bytes);
-      auto dst = std::span(next).subspan(TileOffset(tile, w, x, y), tile.bytes);
-      const auto from = (sy % tile.height) * tile.width + sx % tile.width;
-      const auto to = (y % tile.height) * tile.width + x % tile.width;
-      if (format == TexFmt::CMPR) {
-        // A destination block can reuse selectors only if its sampled blocks share endpoints.
-        src = src.subspan(((sy % 8) / 4 * 2 + (sx % 8) / 4) * 8, 8);
-        dst = dst.subspan(((y % 8) / 4 * 2 + (x % 8) / 4) * 8, 8);
-        if ((x % 4) == 0 && (y % 4) == 0)
-          std::ranges::copy(src.first(4), dst.begin());
-        else if (!std::ranges::equal(src.first(4), dst.first(4)))
-          return {};
-        auto selector = (src[4 + sy % 4] >> (6 - 2 * (sx % 4))) & 3;
-        dst[4 + y % 4] |= u8(selector << (6 - 2 * (x % 4)));
-      } else if (tile.width == 8 && tile.height == 8) {
-        const auto index = (src[from / 2] >> (from % 2 ? 0 : 4)) & 15;
-        dst[to / 2] |= u8(index << (to % 2 ? 0 : 4));
-      } else if (tile.width == 8) {
-        dst[to] = src[from];
-      } else {
-        std::ranges::copy(src.subspan(2 * from, 2), dst.begin() + 2 * to);
-        if (format == TexFmt::RGBA8)
-          std::ranges::copy(src.subspan(32 + 2 * from, 2), dst.begin() + 32 + 2 * to);
-      }
-    }
-  }
-  return next;
-}
 } // namespace retro

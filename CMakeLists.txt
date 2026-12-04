@@ -10,7 +10,7 @@ if(NOT TARGET chirp::text)
     include(FetchContent)
     FetchContent_Declare(chirp_source
       GIT_REPOSITORY https://github.com/AxioDL/CHIRP.git
-      GIT_TAG d901427343d4f329a21532f4041daba04b530f51
+      GIT_TAG ad82e16cbb6155e28e72e595f9f2a136893e66fc
       GIT_CONFIG "submodule.extern/athena.url=https://github.com/libAthena/athena.git"
       GIT_SUBMODULES_RECURSE TRUE)
     FetchContent_MakeAvailable(chirp_source)

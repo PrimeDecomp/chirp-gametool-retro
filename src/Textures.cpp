@@ -59,7 +59,19 @@ void ConsumeTextures(binary::ChirpBinaryTextures& destination, const Section& in
                                               wrapS, wrapT, minFilter, magFilter, anisotropy,
                                               minLod, maxLod, lodBias, biasClamp, edgeLod);
     Require(texture, "duplicate texture name");
-    texture->ImportImage(ResolveProjectPath(projectRoot, AsString(fields[17])), paletteEntries);
+    if (const auto* file = std::get_if< std::string >(&fields[17].mData)) {
+      texture->ImportImage(ResolveProjectPath(projectRoot, *file), paletteEntries);
+      texture->SetGeneratedMipMask(texture->FindRegenerableMipLevels());
+    } else {
+      gx::ChirpTexture::MipImagePaths paths;
+      for (const auto& level : AsTuple(fields[17])) {
+        if (std::holds_alternative< std::nullptr_t >(level.mData))
+          paths.emplace_back();
+        else
+          paths.emplace_back(ResolveProjectPath(projectRoot, AsString(level)));
+      }
+      texture->ImportMipImages(paths, paletteEntries);
+    }
   }
 }
 
@@ -74,14 +86,34 @@ void ProduceTextures(binary::ChirpBinaryTextures& source, Section& output,
         fs::path("textures") /
         (MakeImageName(name) + (texture->GetFormat() == gx::TexFmt::CMPR ? ".dds" : ".tga"));
     auto reference = "$/" + relative.generic_string();
-    images.push_back({texture, ResolveProjectPath(projectRoot, reference)});
-    AddRow(output, MakeFields(name, texture->GetWidth(), texture->GetHeight(),
-                              texture->GetPaletteData().size() / 2, texture->GetMipCount(),
-                              texture->GetFormat(), texture->GetPaletteFormat(),
-                              texture->GetWrapS(), texture->GetWrapT(), texture->GetMinFilter(),
-                              texture->GetMagFilter(), texture->GetAnisotropy(),
-                              texture->GetBiasClamp(), texture->GetEdgeLod(), texture->GetMinLod(),
-                              texture->GetMaxLod(), texture->GetLodBias(), reference));
+    const u16 mask = texture->GetGeneratedMipMask() ? texture->GetGeneratedMipMask()
+                                                    : texture->FindRegenerableMipLevels();
+    Value files(reference);
+    if (mask) {
+      Tuple levels;
+      for (unsigned i = 0; i < texture->GetMipCount(); ++i) {
+        if (mask & (1u << i)) {
+          levels.emplace_back(nullptr);
+          continue;
+        }
+        const auto file = i == 0 ? relative
+                                 : relative.parent_path() / relative.stem() /
+                                       std::format("mip-{:02}{}", i, relative.extension().string());
+        const auto path = "$/" + file.generic_string();
+        levels.emplace_back(path);
+        images.push_back({texture, ResolveProjectPath(projectRoot, path), i});
+      }
+      files = MakeValue(std::move(levels));
+    } else {
+      images.push_back({texture, ResolveProjectPath(projectRoot, reference), {}});
+    }
+    AddRow(output,
+           MakeFields(name, texture->GetWidth(), texture->GetHeight(),
+                      texture->GetPaletteData().size() / 2, texture->GetMipCount(),
+                      texture->GetFormat(), texture->GetPaletteFormat(), texture->GetWrapS(),
+                      texture->GetWrapT(), texture->GetMinFilter(), texture->GetMagFilter(),
+                      texture->GetAnisotropy(), texture->GetBiasClamp(), texture->GetEdgeLod(),
+                      texture->GetMinLod(), texture->GetMaxLod(), texture->GetLodBias(), files));
   }
 }
 

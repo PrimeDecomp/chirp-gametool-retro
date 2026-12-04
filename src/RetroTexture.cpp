@@ -26,20 +26,6 @@ std::string Reference(const Value& value) {
 }
 
 using Members = chirp::SharedChirpKeyValueTuple;
-const chirp::ChirpKeyValue* Find(const chirp::ChirpKeyValueTuple& members,
-                                 const std::string& name) {
-  auto it = members.find(name);
-  return it == members.end() ? nullptr : &it->second;
-}
-
-gx::ChirpTexture WithMipCount(const gx::ChirpTexture& t, u16 count) {
-  gx::ChirpTexture result(t.GetName(), t.GetWidth(), t.GetHeight(), t.GetFormat(),
-                          t.GetPaletteFormat(), count, t.GetWrapS(), t.GetWrapT(), t.GetMinFilter(),
-                          t.GetMagFilter(), t.GetAnisotropy(), t.GetMinLod(), t.GetMaxLod(),
-                          t.GetLodBias(), t.GetBiasClamp(), t.GetEdgeLod());
-  result.GetPaletteData() = t.GetPaletteData();
-  return result;
-}
 } // namespace
 
 Document MakeTextureDocument(const STextureReferences& refs) {
@@ -50,12 +36,6 @@ Document MakeTextureDocument(const STextureReferences& refs) {
   fields.push_back({"CTexture", Value(refs.texture), {}});
   if (refs.palette)
     fields.push_back({"CGraphicsPalette", Value(*refs.palette), {}});
-  if (!refs.mipmaps.empty()) {
-    Tuple mips;
-    for (const auto& file : refs.mipmaps)
-      mips.push_back(file ? Value(*file) : Value(nullptr));
-    fields.push_back({"mipmaps", MakeValue(std::move(mips)), {}});
-  }
   if (refs.storedImageBytes)
     fields.push_back({"storedImageBytes", MakeValue(*refs.storedImageBytes), {}});
   return doc;
@@ -101,15 +81,6 @@ STextureReferences ReadTextureReferences(const Document& document) {
       const auto* count = std::get_if< s64 >(&field.mValue.mData);
       Require(count && std::in_range< u32 >(*count), "invalid storedImageBytes");
       refs.storedImageBytes = size_t(*count);
-    } else if (field.mName == "mipmaps") {
-      const auto* levels = std::get_if< Tuple >(&field.mValue.mData);
-      Require(levels && levels->size() < 16, "expected a tuple of up to 15 mip levels");
-      for (const auto& level : *levels) {
-        if (std::holds_alternative< std::nullptr_t >(level.mData))
-          refs.mipmaps.emplace_back();
-        else
-          refs.mipmaps.emplace_back(Reference(level));
-      }
     } else {
       throw std::runtime_error("unknown Retro texture field " + field.mName);
     }
@@ -143,52 +114,6 @@ SRetroTexture ResolveTextureReferences(STextureReferences& refs, const fs::path&
     result.palette.emplace(std::move(palette));
   }
 
-  // A normal texture CHIRM can already carry an authored pyramid. Compare its
-  // levels individually before deciding which references the Retro document needs.
-  if (refs.mipmaps.empty() && image.GetMipCount() > 1)
-    refs.mipmaps.assign(image.GetMipCount() - 1, refs.texture);
-  if (!refs.mipmaps.empty()) {
-    unsigned width = image.GetWidth(), height = image.GetHeight();
-    Require(refs.mipmaps.size() < std::bit_width(std::max(width, height)),
-            "mip plan exceeds texture dimensions");
-    auto chain = WithMipCount(image, u16(1 + refs.mipmaps.size()));
-    auto& bytes = chain.GetImageData();
-    const auto source = std::span< const u8 >(image.GetImageData());
-    const auto baseLength = TextureLevelSize(image.GetFormat(), width, height);
-    Require(source.size() >= baseLength, "incomplete CTexture source image");
-    bytes.assign(source.begin(), source.begin() + baseLength);
-    size_t previous = 0;
-    for (auto& reference : refs.mipmaps) {
-      auto generated =
-          GenerateTextureMip(image.GetFormat(), width, height, std::span(bytes).subspan(previous));
-      width = std::max(1u, width / 2);
-      height = std::max(1u, height / 2);
-      previous = bytes.size();
-      if (!reference) {
-        Require(generated.has_value(), "mip cannot be regenerated from its preceding level");
-        bytes.insert(bytes.end(), generated->begin(), generated->end());
-        continue;
-      }
-      std::optional< gx::ChirpTexture > separate;
-      std::span< const u8 > authored;
-      if (*reference == refs.texture) {
-        const auto length = TextureLevelSize(image.GetFormat(), width, height);
-        Require(previous <= source.size() && length <= source.size() - previous,
-                "missing embedded CTexture mip level");
-        authored = source.subspan(previous, length);
-      } else {
-        separate.emplace(LoadTextureComponent(*reference, root));
-        Require(separate->GetWidth() == width && separate->GetHeight() == height &&
-                    separate->GetMipCount() == 1 && separate->GetFormat() == image.GetFormat(),
-                "authored mip CHIRM has incompatible dimensions or format");
-        authored = separate->GetImageData();
-      }
-      if (generated && std::ranges::equal(*generated, authored))
-        reference.reset();
-      bytes.insert(bytes.end(), authored.begin(), authored.end());
-    }
-    image = std::move(chain);
-  }
   if (refs.storedImageBytes) {
     Require(*refs.storedImageBytes <= image.GetImageData().size(),
             "storedImageBytes exceeds the GX image size");
@@ -214,16 +139,6 @@ binary::ChirpBinary ConsumeTextureReferences(STextureReferences refs, const fs::
     set("CGraphicsPalette", *refs.palette);
   if (refs.storedImageBytes)
     set("storedImageBytes", s64(*refs.storedImageBytes));
-  if (!refs.mipmaps.empty()) {
-    auto levels = std::make_shared< chirp::ChirpKeyValueTuple >();
-    for (size_t i = 0; i < refs.mipmaps.size(); ++i) {
-      auto key = std::to_string(i + 1);
-      auto& member = levels->try_emplace(key, key).first->second;
-      if (refs.mipmaps[i])
-        member.Set(*refs.mipmaps[i]);
-    }
-    set("mipmaps", levels);
-  }
   binary::ChirpBinary binary;
   auto& user = binary.CreateSection< binary::ChirpBinaryUserdata >(kUserdata)->GetUserDataRoot();
   auto members = user.Get< Members >().value();
@@ -261,17 +176,6 @@ Document ProduceTextureReferences(binary::ChirpBinary& binary, const fs::path&, 
       auto count = entry.Get< s64 >();
       Require(count && std::in_range< u32 >(*count), "invalid storedImageBytes in CUSR");
       refs.storedImageBytes = size_t(*count);
-    } else if (key == "mipmaps") {
-      auto levels = entry.Get< Members >();
-      Require(levels && *levels && (*levels)->size() < 16, "invalid mip plan in CUSR");
-      for (size_t i = 0; i < (*levels)->size(); ++i) {
-        const auto* level = Find(**levels, std::to_string(i + 1));
-        Require(level, "missing mip level in CUSR");
-        auto path = level->Get< std::string >();
-        Require(path || level->Get< std::nullptr_t >().has_value(),
-                "invalid mip reference in CUSR");
-        refs.mipmaps.push_back(std::move(path));
-      }
     } else {
       throw std::runtime_error("unknown Retro texture CUSR field " + key);
     }
