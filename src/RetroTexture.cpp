@@ -4,7 +4,7 @@
 #include "libchirp/section/ChirpBinaryUserdata.hpp"
 
 #include <algorithm>
-#include <bit>
+#include <format>
 #include <set>
 #include <utility>
 
@@ -89,7 +89,8 @@ STextureReferences ReadTextureReferences(const Document& document) {
   return refs;
 }
 
-SRetroTexture ResolveTextureReferences(STextureReferences& refs, const fs::path& root) {
+SRetroTexture ResolveTextureReferences(const STextureReferences& refs, const fs::path& root,
+                                       SAssetPools& pools) {
   auto base = LoadTextureComponent(refs.texture, root);
   SRetroTexture result{std::move(base), {}};
   auto& image = result.texture;
@@ -111,7 +112,12 @@ SRetroTexture ResolveTextureReferences(STextureReferences& refs, const fs::path&
     const size_t count = size_t(palette.GetWidth()) * palette.GetHeight();
     Require(count <= limit, "CGraphicsPalette dimensions exceed the CTexture index range");
     image.GetPaletteData().clear();
-    result.palette.emplace(std::move(palette));
+    // Palette identity includes its shape and GX encoding, independent of its source name.
+    std::string key = std::format("{}/{}/{}/", palette.GetWidth(), palette.GetHeight(),
+                                  static_cast< unsigned >(format));
+    const auto& data = palette.GetImageData();
+    key.append(reinterpret_cast< const char* >(data.data()), data.size());
+    result.palette = pools.palettes.Intern(std::move(key), std::move(palette));
   }
 
   if (refs.storedImageBytes) {
@@ -128,7 +134,8 @@ SRetroTexture ResolveTextureReferences(STextureReferences& refs, const fs::path&
 }
 
 binary::ChirpBinary ConsumeTextureReferences(STextureReferences refs, const fs::path& root) {
-  ResolveTextureReferences(refs, root);
+  SAssetPools pools;
+  ResolveTextureReferences(refs, root, pools);
   // CUSR carries references so a palette remains one shared project asset.
   auto fields = std::make_shared< chirp::ChirpKeyValueTuple >();
   auto set = [&](std::string name, const auto& value) {

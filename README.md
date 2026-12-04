@@ -44,3 +44,11 @@ retro-chirp produce examples/indexed/Checker.chirm checker.chirb --project-root 
 retro-chirp consume checker.chirb checker.chirm --project-root examples/indexed
 retro-chirp consume original-ctex.chirb recovered.chirm --texture-definition examples/indexed/Checker.chirm --project-root examples/indexed
 ```
+
+Pass a prime-dehashing JSON map to restore an asset's original project path and casing. Use an output directory for this mode. The document keeps the original extension and adds `.chirm`. The ID defaults to the input filename stem. An unknown or ambiguous ID reports an error.
+
+```sh
+retro-chirp consume 7ed253fb.chirb extracted --name-map prime-dehashing/output_json/mp_resource_names_confirmed.json
+```
+
+The same option accepts the 16-digit Corruption IDs in `md5/md5_resources_confirmed.json`. To share palettes across loads, pass one `retro::SAssetPools` to `LoadRetroTexture`. Palette keys include the dimensions, GX format and hardware bytes.

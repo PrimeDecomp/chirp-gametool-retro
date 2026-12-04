@@ -3,6 +3,7 @@
 #include "libchirp-text/ChirpTextDocument.hpp"
 #include "libchirp/gx/Texture.hpp"
 
+#include "retro/AssetPools.hpp"
 #include <optional>
 
 namespace retro {
@@ -10,7 +11,7 @@ namespace retro {
 // The index image and palette retain their own dimensions and texture formats.
 struct SRetroTexture {
   chirp::gx::ChirpTexture texture;
-  std::optional< chirp::gx::ChirpTexture > palette;
+  std::shared_ptr< const chirp::gx::ChirpTexture > palette;
 
   // Palette entries in row order, ready for a GX TLUT.
   std::vector< u8 > GetPaletteData() const;
@@ -18,6 +19,9 @@ struct SRetroTexture {
 
 SRetroTexture LoadRetroTexture(const std::filesystem::path& path,
                                const std::filesystem::path& projectRoot);
+
+SRetroTexture LoadRetroTexture(const std::filesystem::path& path,
+                               const std::filesystem::path& projectRoot, SAssetPools& pools);
 
 // Recover the stored payload extent and mip choices from an existing texture.
 chirp::text::ChirpTextDocument DescribeRetroTexture(const chirp::gx::ChirpTexture& original,

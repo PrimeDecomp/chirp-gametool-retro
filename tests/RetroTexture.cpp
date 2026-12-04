@@ -73,14 +73,15 @@ void TestEmbeddedPyramid(const fs::path& work) {
 void Test(const fs::path& root, const fs::path& work) {
   chirp::Init();
   TestEmbeddedPyramid(work);
-  auto asset = retro::LoadRetroTexture(root / "Checker.chirm", root);
-  auto other = retro::LoadRetroTexture(root / "Detail.chirm", root);
+  retro::SAssetPools pools;
+  auto asset = retro::LoadRetroTexture(root / "Checker.chirm", root, pools);
+  auto other = retro::LoadRetroTexture(root / "Detail.chirm", root, pools);
   Check(asset.texture.GetWidth() == 8 && asset.texture.GetHeight() == 8 &&
             asset.texture.GetMipCount() == 4,
         "wrong index image");
   Check(asset.palette && asset.palette->GetWidth() == 4 && asset.palette->GetHeight() == 2,
         "wrong palette dimensions");
-  Check(other.palette && asset.palette->GetImageData() == other.palette->GetImageData(),
+  Check(other.palette && asset.palette == other.palette && pools.palettes.Size() == 1,
         "shared palette mismatch");
   Check(asset.texture.GetPaletteData().empty() &&
             asset.GetPaletteData() == std::vector< u8 >{0, 0, 0xf8, 0, 0x07, 0xe0, 0, 0x1f, 0xff,

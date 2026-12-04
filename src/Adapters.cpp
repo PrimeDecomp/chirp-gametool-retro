@@ -246,10 +246,16 @@ gx::ChirpTexture LoadTextureComponent(const std::string& reference, const fs::pa
 }
 
 SRetroTexture LoadRetroTexture(const fs::path& path, const fs::path& projectRoot) {
+  SAssetPools pools;
+  return LoadRetroTexture(path, projectRoot, pools);
+}
+
+SRetroTexture LoadRetroTexture(const fs::path& path, const fs::path& projectRoot,
+                               SAssetPools& pools) {
   auto root = fs::canonical(projectRoot);
   std::set< fs::path > active;
   auto refs = ReadTextureReferences(LoadDocument(path, root, active));
-  return ResolveTextureReferences(refs, root);
+  return ResolveTextureReferences(refs, root, pools);
 }
 
 Document DescribeRetroTexture(const gx::ChirpTexture& original, const fs::path& definition,
@@ -258,7 +264,8 @@ Document DescribeRetroTexture(const gx::ChirpTexture& original, const fs::path& 
   std::set< fs::path > active;
   auto refs = ReadTextureReferences(LoadDocument(definition, root, active));
   refs.storedImageBytes.reset();
-  auto rebuilt = ResolveTextureReferences(refs, root);
+  SAssetPools pools;
+  auto rebuilt = ResolveTextureReferences(refs, root, pools);
   const auto& texture = rebuilt.texture;
   Require(original.GetWidth() == texture.GetWidth() &&
               original.GetHeight() == texture.GetHeight() &&

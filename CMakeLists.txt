@@ -17,6 +17,15 @@ if(NOT TARGET chirp::text)
   endif()
 endif()
 
+find_package(nlohmann_json 3.11 QUIET)
+if(NOT TARGET nlohmann_json::nlohmann_json)
+  include(FetchContent)
+  FetchContent_Declare(nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG 9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03)
+  FetchContent_MakeAvailable(nlohmann_json)
+endif()
+
 add_library(chirp_retro STATIC
   src/Adapters.cpp
   src/Document.cpp
@@ -24,13 +33,14 @@ add_library(chirp_retro STATIC
   src/Geometry.cpp
   src/RetroTexture.cpp
   src/TextureMip.cpp
+  src/ResourceNames.cpp
   src/Material.cpp
   src/Textures.cpp
   src/Userdata.cpp
 )
 add_library(chirp::retro ALIAS chirp_retro)
 target_include_directories(chirp_retro PUBLIC include)
-target_link_libraries(chirp_retro PUBLIC chirp::text)
+target_link_libraries(chirp_retro PUBLIC chirp::text PRIVATE nlohmann_json::nlohmann_json)
 target_compile_features(chirp_retro PUBLIC cxx_std_23)
 
 add_executable(retro-chirp src/Main.cpp)
@@ -39,6 +49,9 @@ target_link_libraries(retro-chirp PRIVATE chirp::retro)
 if(PROJECT_IS_TOP_LEVEL)
   include(CTest)
   if(BUILD_TESTING)
+    add_executable(retro-resource-names-test tests/ResourceNames.cpp)
+    target_link_libraries(retro-resource-names-test PRIVATE chirp::retro)
+    add_test(NAME resource-names COMMAND retro-resource-names-test "${CMAKE_CURRENT_BINARY_DIR}")
     add_executable(retro-texture-references-test tests/RetroTexture.cpp)
     target_link_libraries(retro-texture-references-test PRIVATE chirp::retro)
     add_test(NAME retro-texture-references COMMAND retro-texture-references-test

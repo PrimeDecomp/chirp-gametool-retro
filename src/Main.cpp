@@ -1,5 +1,7 @@
+#include "Sections.hpp"
 #include "libchirp/section/ChirpBinaryTextures.hpp"
 #include "retro/Adapters.hpp"
+#include "retro/ResourceNames.hpp"
 #include "retro/RetroTexture.hpp"
 
 #include "libchirp/ChirpTemporaryFolder.hpp"
@@ -23,6 +25,8 @@ struct SOptions {
   fs::path projectRoot;
   std::string documentType;
   std::optional< fs::path > textureDefinition;
+  std::optional< fs::path > nameMap;
+  std::optional< std::string > assetId;
   athena::Endian byteOrder = athena::Endian::Little;
 };
 
@@ -31,7 +35,7 @@ SOptions ParseArguments(int argc, char** argv) {
     throw std::invalid_argument(
         "usage: retro-chirp produce|consume INPUT OUTPUT [--project-root "
         "DIR] [--endian big|little] [--format Model|Texture|Material|Armature|RetroTexture] "
-        "[--texture-definition CHIRM]");
+        "[--texture-definition CHIRM] [--name-map JSON [--asset-id HEX]]");
   }
 
   SOptions options;
@@ -52,6 +56,7 @@ SOptions ParseArguments(int argc, char** argv) {
   const auto& documentPath =
       options.command == ECommand::Produce ? options.inputPath : options.outputPath;
   options.projectRoot = documentPath.parent_path();
+  bool explicitRoot = false;
 
   for (int i = 4; i < argc; i += 2) {
     if (i + 1 == argc) {
@@ -61,6 +66,7 @@ SOptions ParseArguments(int argc, char** argv) {
     const std::string_view value = argv[i + 1];
     if (flag == "--project-root") {
       options.projectRoot = fs::absolute(value);
+      explicitRoot = true;
     } else if (flag == "--endian" || flag == "-e") {
       if (value == "big") {
         options.byteOrder = athena::Endian::Big;
@@ -69,6 +75,10 @@ SOptions ParseArguments(int argc, char** argv) {
       } else {
         throw std::invalid_argument("expected --endian big or little");
       }
+    } else if (flag == "--name-map" && options.command == ECommand::Consume) {
+      options.nameMap = value;
+    } else if (flag == "--asset-id" && options.command == ECommand::Consume) {
+      options.assetId = value;
     } else if (flag == "--texture-definition" && options.command == ECommand::Consume) {
       options.textureDefinition = fs::absolute(value);
     } else if (flag == "--format" && options.command == ECommand::Consume) {
@@ -86,6 +96,22 @@ SOptions ParseArguments(int argc, char** argv) {
   if (options.textureDefinition && !options.documentType.empty() &&
       options.documentType != "retro_texture")
     throw std::invalid_argument("--texture-definition produces RetroTexture");
+  if (options.assetId && !options.nameMap)
+    throw std::invalid_argument("--asset-id requires --name-map");
+  if (options.nameMap) {
+    if (!fs::is_directory(options.outputPath))
+      throw std::invalid_argument("--name-map requires an output directory");
+    const auto id = options.assetId.value_or(options.inputPath.stem().string());
+    const auto name = retro::CResourceNames(*options.nameMap).Find(id);
+    if (!name)
+      throw std::runtime_error("unknown resource ID: " + id);
+    if (!explicitRoot)
+      options.projectRoot = options.outputPath;
+    options.outputPath =
+        retro::ResolveProjectPath(options.outputPath, "$/" + name->generic_string() + ".chirm");
+    if (fs::weakly_canonical(options.inputPath) == fs::weakly_canonical(options.outputPath))
+      throw std::invalid_argument("input and restored output must differ");
+  }
   return options;
 }
 
