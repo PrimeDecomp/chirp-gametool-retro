@@ -170,7 +170,7 @@ def generate_models():
                 corners = [r.read(corner_format) for _ in range(count)]
                 used.update((c[0] for c in corners))
                 uv_indices = [j for j, (at, ty) in enumerate(layout) if at.startswith('TexCoord')]
-                if corners:
+                if corners and uv_indices:
                     highest = max(highest, max((c[j] for c in corners for j in uv_indices)))
                 order = op & 0xf8
                 if order == 0x90:
@@ -190,9 +190,16 @@ def generate_models():
             meshes.append([quote(f'Surface_{idx}'), quote(str(material)), *bounds, layout, primitives])
         last_uv = max((int(k.removeprefix('TexCoord')) for material_data in materials for k, _ in descriptors(material_data['attribute_flags']) if k.startswith('TexCoord')))
         assert highest < len(uvs)
+        # Samus stores one position-sized array per UV channel, including unused
+        # slots. A CMDL section length also includes its final alignment bytes.
+        uv_count = n * (last_uv + 1)
+        uv_bytes = uv_count * 8
+        if (highest < uv_count and len(sections[4]) == ((uv_bytes + 31) & ~31)
+                and not any(sections[4][uv_bytes:])):
+            del uvs[uv_count:]
         rows = [['Position', *components('Position'), 0, position], ['Normal', *components('Normal'), 0, normals], ['Color0', *components('Color0'), 0, colors]]
         for i in range(last_uv + 1):
-            rows.append([f'TexCoord{i}', *components('TexCoord0'), 0, uvs[:highest + 1]])
+            rows.append([f'TexCoord{i}', *components('TexCoord0'), 0, uvs])
         folder = document.removesuffix('.chirm') + '.materials'
         sets = folder + '/Default.chirm'
         if not project_path(sets).is_file():

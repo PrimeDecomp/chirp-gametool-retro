@@ -68,7 +68,10 @@ def check(project, pak, tool, output):
     assert not list(project.rglob('*.layout.chirm'))
     orig, _, orig_mats = model(expected_model)
     regen, _, regen_mats = model(game_clean)
-    assert orig[:4] == regen[:4]
+    assert orig[:7] == regen[:7], "Clean export changed a Varia material or vertex array section"
+    assert [surface[64:] for surface in orig[7:]] == [surface[64:] for surface in regen[7:]], (
+        "Clean export changed a Varia GX display list"
+    )
     assert list(read_triangles(orig, orig_mats)) == list(read_triangles(regen, regen_mats))
     assert cook(skin_file, 'clean.CSKR') == expected_skin
 
