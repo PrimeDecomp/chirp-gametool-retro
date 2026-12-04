@@ -7,6 +7,9 @@
 #include <vector>
 
 namespace retro {
+// Absolute distance in model or area coordinates used to reconstruct cooked seams.
+inline constexpr double kSurfaceJoinTolerance = 1.e-5;
+
 struct SMreaSurface {
   u32 worldModel;
   u32 surface;

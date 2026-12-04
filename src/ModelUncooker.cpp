@@ -104,7 +104,29 @@ void ResolveLightmaps(SCookedModel& source, Meshes& meshes, binary::ChirpBinaryV
   }
 }
 
-// Distinct positions may be welded only when their bind positions and influences agree.
+// Bound the entire cluster so a chain of individually close points cannot bridge a gap.
+using XYZ = std::array< double, 3 >;
+struct SPositionCluster {
+  XYZ low, high;
+  size_t key;
+  bool Include(const XYZ& p) {
+    XYZ lo, hi;
+    double diagonalSquared = 0;
+    for (unsigned c = 0; c < 3; ++c) {
+      lo[c] = std::min(low[c], p[c]);
+      hi[c] = std::max(high[c], p[c]);
+      const double width = hi[c] - lo[c];
+      diagonalSquared += width * width;
+    }
+    if (diagonalSquared > kSurfaceJoinTolerance * kSurfaceJoinTolerance)
+      return false;
+    low = lo;
+    high = hi;
+    return true;
+  }
+};
+
+// Bind positions share a key only when their skin influences also agree.
 std::vector< size_t > PositionKeys(binary::ChirpVertexAttribute& positions,
                                    binary::ChirpBinarySkin* skin, bool rigid) {
   auto& data = positions.GetData();
@@ -113,25 +135,49 @@ std::vector< size_t > PositionKeys(binary::ChirpVertexAttribute& positions,
   if (!skin && !rigid)
     return keys;
   using Influence = std::pair< u16, u32 >;
-  using Key = std::pair< std::array< u32, 3 >, std::vector< Influence > >;
-  std::map< Key, size_t > known;
+  using Grid = std::map< XYZ, std::vector< SPositionCluster > >;
+  std::map< std::vector< Influence >, Grid > grids;
+  std::map< std::pair< XYZ, std::vector< Influence > >, size_t > exact;
   for (size_t i = 0; i < data.size(); ++i) {
-    Key key;
+    XYZ point, cell;
+    std::vector< Influence > influences;
     for (unsigned c = 0; c < 3; ++c) {
       float value = data[i][c];
       Require(std::isfinite(value), "nonfinite model position");
-      key.first[c] = value == 0 ? 0 : std::bit_cast< u32 >(value);
+      point[c] = value;
+      cell[c] = std::floor(point[c] / kSurfaceJoinTolerance);
     }
     if (skin) {
       auto* binding = skin->GetBinding(i);
       if (!binding || !binding->GetBindingCount())
         continue;
       for (size_t j = 0; j < binding->GetBindingCount(); ++j)
-        key.second.emplace_back(binding->GetIndices()[j],
+        influences.emplace_back(binding->GetIndices()[j],
                                 std::bit_cast< u32 >(binding->GetWeights()[j]));
-      std::ranges::sort(key.second);
+      std::ranges::sort(influences);
     }
-    keys[i] = known.try_emplace(std::move(key), i).first->second;
+    auto [known, inserted] = exact.try_emplace({point, influences}, i);
+    if (inserted) {
+      auto& grid = grids[influences];
+      bool matched = false;
+      for (int x = -1; x <= 1 && !matched; ++x)
+        for (int y = -1; y <= 1 && !matched; ++y)
+          for (int z = -1; z <= 1 && !matched; ++z) {
+            auto it = grid.find({cell[0] + x, cell[1] + y, cell[2] + z});
+            if (it == grid.end())
+              continue;
+            for (auto& cluster : it->second) {
+              if (cluster.Include(point)) {
+                known->second = cluster.key;
+                matched = true;
+                break;
+              }
+            }
+          }
+      if (!matched)
+        grid[cell].push_back({point, point, i});
+    }
+    keys[i] = known->second;
   }
   return keys;
 }

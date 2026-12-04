@@ -126,14 +126,17 @@ void CheckWorldJoins() {
     Check(count(area(std::move(index))) == 1, "missed split on a shared leaf boundary");
     Check(count(area(WorldIndex(echoes, 0))) == 2, "merged without leaf membership");
     Check(count(area(WorldIndex(echoes, 2, true))) == 2, "merged different visor flags");
-    auto separated = area(WorldIndex(echoes));
-    auto& positions = separated.binary.GetSection< binary::ChirpBinaryVat >(kAttributes)
-                          ->GetVertexAttribute(Attr::Position)
-                          ->GetData();
-    // Same materials, bounds and octree memberships; no pair of vertices touches.
-    for (size_t i = 3; i < 6; ++i)
-      positions[i][0] += 0.000001f;
-    Check(count(std::move(separated)) == 2, "merged world models across a physical gap");
+    for (float gap : {0.000001f, 0.0001f}) {
+      auto separated = area(WorldIndex(echoes));
+      auto& positions = separated.binary.GetSection< binary::ChirpBinaryVat >(kAttributes)
+                            ->GetVertexAttribute(Attr::Position)
+                            ->GetData();
+      // Shift the first edge across both the grid cell and octree split plane.
+      for (size_t i = 0; i < 3; ++i)
+        positions[i][0] -= gap;
+      Check(count(std::move(separated)) == (gap < retro::kSurfaceJoinTolerance ? 1 : 2),
+            "world model join exceeded or missed its tolerance");
+    }
     auto model = area(WorldIndex(echoes));
     model.binary.GetSection< binary::ChirpBinaryGeo >(kGeometry)
         ->GetMeshes()[1]
@@ -193,7 +196,7 @@ int main(int argc, char** argv) {
                           ->GetVertexAttribute(Attr::Position)
                           ->GetData();
     for (size_t i = 3; i < 6; ++i)
-      positions[i][2] = 0.000001f;
+      positions[i][2] = 0.0001f;
     checkSplit(std::move(separated));
     auto pointContact = Panel(rigid);
     pointContact.binary.GetSection< binary::ChirpBinaryVat >(kAttributes)

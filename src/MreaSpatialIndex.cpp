@@ -52,7 +52,8 @@ public:
 
 bool Contains(const Box& box, const Point& point) {
   for (unsigned axis = 0; axis < 3; ++axis)
-    if (point[axis] < box.GetMinimum()[axis] || point[axis] > box.GetMaximum()[axis])
+    if (double(point[axis]) < double(box.GetMinimum()[axis]) - kSurfaceJoinTolerance ||
+        double(point[axis]) > double(box.GetMaximum()[axis]) + kSurfaceJoinTolerance)
       return false;
   return true;
 }
