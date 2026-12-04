@@ -31,6 +31,13 @@ std::string MakeImageName(const std::string& name) {
   return result;
 }
 
+std::pair< u16, u16 > DetectGeneratedLevels(const gx::ChirpTexture& texture) {
+  if (texture.GetGeneratedMipMask())
+    return {texture.GetGeneratedMipMask(), texture.GetRootMipMask()};
+  const u16 previous = texture.FindRegenerableMipLevels();
+  const u16 root = texture.FindRegenerableMipLevels(gx::ChirpTexture::MipSource::Root) & ~previous;
+  return {u16(previous | root), root};
+}
 } // namespace
 
 void ConsumeTextures(binary::ChirpBinaryTextures& destination, const Section& input,
@@ -61,16 +68,22 @@ void ConsumeTextures(binary::ChirpBinaryTextures& destination, const Section& in
     Require(texture, "duplicate texture name");
     if (const auto* file = std::get_if< std::string >(&fields[17].mData)) {
       texture->ImportImage(ResolveProjectPath(projectRoot, *file), paletteEntries);
-      texture->SetGeneratedMipMask(texture->FindRegenerableMipLevels());
+      const auto [generated, root] = DetectGeneratedLevels(*texture);
+      texture->SetGeneratedMipMask(generated, root);
     } else {
       gx::ChirpTexture::MipImagePaths paths;
+      u16 rootMask = 0;
       for (const auto& level : AsTuple(fields[17])) {
-        if (std::holds_alternative< std::nullptr_t >(level.mData))
+        const auto* source = std::get_if< std::string >(&level.mData);
+        if (source && *source == "root")
+          rootMask |= u16(1u << paths.size());
+        if (std::holds_alternative< std::nullptr_t >(level.mData) ||
+            (source && (*source == "root" || *source == "previous")))
           paths.emplace_back();
         else
           paths.emplace_back(ResolveProjectPath(projectRoot, AsString(level)));
       }
-      texture->ImportMipImages(paths, paletteEntries);
+      texture->ImportMipImages(paths, paletteEntries, rootMask);
     }
   }
 }
@@ -86,14 +99,13 @@ void ProduceTextures(binary::ChirpBinaryTextures& source, Section& output,
         fs::path("textures") /
         (MakeImageName(name) + (texture->GetFormat() == gx::TexFmt::CMPR ? ".dds" : ".tga"));
     auto reference = "$/" + relative.generic_string();
-    const u16 mask = texture->GetGeneratedMipMask() ? texture->GetGeneratedMipMask()
-                                                    : texture->FindRegenerableMipLevels();
+    const auto [mask, rootMask] = DetectGeneratedLevels(*texture);
     Value files(reference);
     if (mask) {
       Tuple levels;
       for (unsigned i = 0; i < texture->GetMipCount(); ++i) {
         if (mask & (1u << i)) {
-          levels.emplace_back(nullptr);
+          levels.emplace_back(std::string(rootMask & (1u << i) ? "root" : "previous"));
           continue;
         }
         const auto file = i == 0 ? relative
