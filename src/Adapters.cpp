@@ -207,7 +207,9 @@ void ReadSection(binary::ChirpBinary& binaryFile, const Section& section,
         CreateBinarySection< binary::ChirpBinaryUserdata >(binaryFile, kUserdataSection, section);
     ConsumeUserdata(destination, section);
   } else if (section.mName == "materials") {
-    throw std::runtime_error("CMAT binary export is not implemented by CHIRP");
+    auto& destination =
+        CreateBinarySection< binary::ChirpBinaryMaterials >(binaryFile, kMaterialsSection, section);
+    ConsumeMaterials(destination, section);
   } else {
     throw std::runtime_error("no Retro adapter for section " + section.mName);
   }

@@ -123,6 +123,7 @@ void ProduceMeshes(binary::ChirpBinaryGeo& source, Section& output);
 void ProduceJoints(binary::ChirpBinaryJoints& source, Section& output);
 void ProduceSkin(binary::ChirpBinarySkin& source, Section& output);
 void ProduceUserdata(binary::ChirpBinaryUserdata& source, Section& output);
+void ConsumeMaterials(binary::ChirpBinaryMaterials& destination, const Section& input);
 void ProduceMaterials(binary::ChirpBinaryMaterials& source, Section& output);
 
 void ProduceTextures(binary::ChirpBinaryTextures& source, Section& output,

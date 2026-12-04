@@ -41,12 +41,26 @@ foreach(expected IN ITEMS "chirp_material" "\"Surface\"" "\"Checker\"")
   endif()
 endforeach()
 
+foreach(order IN ITEMS little big)
+  run(produce "${WORK}/material.chirm" "${WORK}/material-${order}.chirb" --endian "${order}")
+  run(consume "${WORK}/material-${order}.chirb" "${WORK}/material-${order}.chirm" --endian "${order}")
+  file(READ "${WORK}/material-${order}.chirm" rebuilt)
+  if(NOT material STREQUAL rebuilt)
+    message(FATAL_ERROR "CMAT fields changed during the ${order}-endian round trip")
+  endif()
+endforeach()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
+  "${SOURCE}/Material.chirb" "${WORK}/material-little.chirb" COMMAND_ERROR_IS_FATAL ANY)
+
+string(REPEAT "(1, 4, 30), " 8 extraGenerators)
+string(REPLACE "((1, 4, 30))" "(${extraGenerators}(1, 4, 30))" invalid "${material}")
+file(WRITE "${WORK}/invalid.chirm" "${invalid}")
 file(WRITE "${WORK}/preserved.chirb" "existing output")
-execute_process(COMMAND "${TOOL}" produce "${WORK}/material.chirm" "${WORK}/preserved.chirb"
+execute_process(COMMAND "${TOOL}" produce "${WORK}/invalid.chirm" "${WORK}/preserved.chirb"
   RESULT_VARIABLE status ERROR_VARIABLE error)
 file(READ "${WORK}/preserved.chirb" preserved)
-if(status EQUAL 0 OR NOT error MATCHES "CMAT binary export" OR NOT preserved STREQUAL "existing output")
-  message(FATAL_ERROR "Unimplemented CMAT export must preserve existing output")
+if(status EQUAL 0 OR NOT error MATCHES "texture generator limit" OR NOT preserved STREQUAL "existing output")
+  message(FATAL_ERROR "Invalid CMAT should preserve existing output: ${error}")
 endif()
 
 function(check_undetected name sections)

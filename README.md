@@ -9,7 +9,7 @@ Document factories are declared in `retro/DocumentFactory.hpp`. `GetRetroDocumen
 | CHIRB sections | CHIRM to CHIRB | CHIRB to CHIRM |
 | --- | --- | --- |
 | CVAT, CGEO, CJNT, CSKN, CTEX, CUSR | Supported | Supported |
-| CMAT | Awaiting the upstream material writer | Supported |
+| CMAT | Supported | Supported |
 
 The adapters use CHIRP’s texture converter. It produces hardware-ready GX image and palette bytes in both little-endian and big-endian CHIRB containers.
 
