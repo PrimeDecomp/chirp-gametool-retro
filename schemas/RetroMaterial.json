@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RetroMaterial",
+  "type": "object",
+  "properties": {
+    "TEV": {
+      "$ref": "RetroTypes.json#/$defs/chirmPath"
+    },
+    "textures": {
+      "type": "array",
+      "items": {
+        "$ref": "RetroTypes.json#/$defs/chirmPath"
+      },
+      "maxItems": 8
+    },
+    "VAT": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "$ref": "RetroTypes.json#/$defs/VtxAttribute"
+              },
+              {
+                "$ref": "RetroTypes.json#/$defs/VtxAttributeType"
+              }
+            ],
+            "minItems": 2,
+            "items": false
+          },
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "$ref": "RetroTypes.json#/$defs/VtxAttribute"
+              },
+              {
+                "$ref": "RetroTypes.json#/$defs/VtxAttributeType"
+              },
+              {
+                "$ref": "RetroTypes.json#/$defs/VtxComponentSize"
+              },
+              {
+                "$ref": "RetroTypes.json#/$defs/VtxComponentType"
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 31
+              }
+            ],
+            "minItems": 5,
+            "items": false
+          }
+        ]
+      },
+      "maxItems": 21
+    },
+    "TCG": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "$ref": "RetroTypes.json#/$defs/TexGenType"
+          },
+          {
+            "$ref": "RetroTypes.json#/$defs/TexGenSrc"
+          },
+          {
+            "$ref": "RetroTypes.json#/$defs/TexMtx"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "enum": [
+              64,
+              67,
+              70,
+              73,
+              76,
+              79,
+              82,
+              85,
+              88,
+              91,
+              94,
+              97,
+              100,
+              103,
+              106,
+              109,
+              112,
+              115,
+              118,
+              121,
+              125
+            ]
+          }
+        ],
+        "minItems": 5,
+        "items": false
+      },
+      "maxItems": 8
+    }
+  },
+  "required": [
+    "TEV",
+    "textures",
+    "VAT",
+    "TCG"
+  ],
+  "additionalProperties": false
+}

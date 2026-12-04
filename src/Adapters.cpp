@@ -1,3 +1,4 @@
+#include "MaterialSet.hpp"
 #include "RetroTexture.hpp"
 #include "Sections.hpp"
 #include "libchirp-text/ChirpTextLexer.hpp"
@@ -94,7 +95,7 @@ Document LoadDocument(const fs::path& path, const fs::path& root,
   ThrowOnErrors(errors);
   if (document.mTypeName == "retro_texture") {
     ReadTextureReferences(document);
-  } else {
+  } else if (!IsMaterialExtension(document.mTypeName)) {
     ValidateDocument(document);
   }
 
@@ -108,8 +109,9 @@ Document LoadDocument(const fs::path& path, const fs::path& root,
       Require(target.is_absolute(), "expected an absolute or $/ include");
     }
     include.mResolved = std::make_shared< Document >(LoadDocument(target, root, activeIncludes));
-    Require(include.mResolved->mTypeName != "retro_texture",
-            "retro_texture cannot be flattened into a CHIRP include");
+    Require(include.mResolved->mTypeName != "retro_texture" &&
+                !IsMaterialExtension(include.mResolved->mTypeName),
+            "Retro reference documents cannot be flattened into a CHIRP include");
   }
   activeIncludes.erase(sourcePath);
   return document;
@@ -232,6 +234,11 @@ binary::ChirpBinary ConsumeDocument(const Document& document, const fs::path& ro
 
 } // namespace
 
+Document ReadProjectDocument(const fs::path& path, const fs::path& root) {
+  std::set< fs::path > active;
+  return LoadDocument(path, root, active);
+}
+
 gx::ChirpTexture LoadTextureComponent(const std::string& reference, const fs::path& root) {
   const fs::path target = ResolveProjectPath(root, reference);
   std::set< fs::path > active;
@@ -292,6 +299,11 @@ binary::ChirpBinary Consume(const fs::path& path, const fs::path& projectRoot) {
   if (document.mTypeName == "retro_texture") {
     return ConsumeTextureReferences(ReadTextureReferences(document), root);
   }
+  if (IsMaterialExtension(document.mTypeName)) {
+    SAssetPools pools;
+    ValidateMaterialExtension(document, root, pools);
+    return EncodeMaterialExtension(document);
+  }
   return ConsumeDocument(document, root);
 }
 
@@ -340,6 +352,9 @@ Document BuildDocument(binary::ChirpBinary& binaryFile, const fs::path& root,
 
 CDocumentFactory RegisterRetroDocuments() {
   CDocumentFactory factory;
+  for (const std::string type : {"retro_material", "retro_material_set"})
+    factory.RegisterDocument(type, {kUserdataSection}, {}, DecodeMaterialExtension,
+                             [type](const auto& file) { return HasExtension(file, type); });
   factory.RegisterDocument("retro_texture", {kUserdataSection}, {}, ProduceTextureReferences,
                            IsRetroTexture);
   factory.RegisterDocument("chirp_texture", {kTexturesSection}, {kUserdataSection}, BuildDocument);

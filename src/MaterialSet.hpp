@@ -1,0 +1,14 @@
+#pragma once
+
+#include "Sections.hpp"
+#include "retro/MaterialSet.hpp"
+
+namespace retro {
+Document ReadProjectDocument(const fs::path& path, const fs::path& root);
+bool IsMaterialExtension(std::string_view type);
+void ValidateMaterialExtension(const Document& document, const fs::path& root, SAssetPools& pools);
+binary::ChirpBinary EncodeMaterialExtension(const Document& doc);
+Document DecodeMaterialExtension(binary::ChirpBinary& file, const fs::path& root,
+                                 std::string_view type);
+bool HasExtension(const binary::ChirpBinary& file, std::string_view type);
+} // namespace retro

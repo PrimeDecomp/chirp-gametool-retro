@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "chirmPath": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Absolute or project-root CHIRM path."
+    },
+    "VtxAttribute": {
+      "oneOf": [
+        {
+          "enum": [
+            "PositionMatrixIndex",
+            "Tex0MatrixIndex",
+            "Tex1MatrixIndex",
+            "Tex2MatrixIndex",
+            "Tex3MatrixIndex",
+            "Tex4MatrixIndex",
+            "Tex5MatrixIndex",
+            "Tex6MatrixIndex",
+            "Tex7MatrixIndex",
+            "Position",
+            "Normal",
+            "Color0",
+            "Color1",
+            "TexCoord0",
+            "TexCoord1",
+            "TexCoord2",
+            "TexCoord3",
+            "TexCoord4",
+            "TexCoord5",
+            "TexCoord6",
+            "TexCoord7"
+          ]
+        },
+        {
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20
+          ]
+        }
+      ]
+    },
+    "VtxAttributeType": {
+      "oneOf": [
+        {
+          "enum": [
+            "None",
+            "Direct",
+            "Index8",
+            "Index16"
+          ]
+        },
+        {
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ]
+        }
+      ]
+    },
+    "TexGenType": {
+      "oneOf": [
+        {
+          "enum": [
+            "Mtx_3_4",
+            "Mtx_2_4",
+            "Bump_0",
+            "Bump_1",
+            "Bump_2",
+            "Bump_3",
+            "Bump_4",
+            "Bump_5",
+            "Bump_6",
+            "Bump_7",
+            "Srtg"
+          ]
+        },
+        {
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ]
+        }
+      ]
+    },
+    "TexGenSrc": {
+      "oneOf": [
+        {
+          "enum": [
+            "Position",
+            "Normal",
+            "Binormal",
+            "Tangent",
+            "Tex_0",
+            "Tex_1",
+            "Tex_2",
+            "Tex_3",
+            "Tex_4",
+            "Tex_5",
+            "Tex_6",
+            "Tex_7",
+            "TexCoord_0",
+            "TexCoord_1",
+            "TexCoord_2",
+            "TexCoord_3",
+            "TexCoord_4",
+            "TexCoord_5",
+            "TexCoord_6",
+            "Color_0",
+            "Color_1"
+          ]
+        },
+        {
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20
+          ]
+        }
+      ]
+    },
+    "TexMtx": {
+      "oneOf": [
+        {
+          "enum": [
+            "TexMtx_0",
+            "TexMtx_1",
+            "TexMtx_2",
+            "TexMtx_3",
+            "TexMtx_4",
+            "TexMtx_5",
+            "TexMtx_6",
+            "TexMtx_7",
+            "TexMtx_8",
+            "TexMtx_9",
+            "TexMtx_Identity"
+          ]
+        },
+        {
+          "enum": [
+            30,
+            33,
+            36,
+            39,
+            42,
+            45,
+            48,
+            51,
+            54,
+            57,
+            60
+          ]
+        }
+      ]
+    },
+    "VtxComponentSize": {
+      "oneOf": [
+        {
+          "enum": [
+            "PositionXy",
+            "PositionXyz",
+            "NormalXyz",
+            "NormalNbt",
+            "NormalNbt3",
+            "ColorRgb",
+            "ColorRgba",
+            "TexCoordS",
+            "TexCoordSt"
+          ]
+        },
+        {
+          "enum": [
+            0,
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    "VtxComponentType": {
+      "oneOf": [
+        {
+          "enum": [
+            "Uint8",
+            "Int8",
+            "Uint16",
+            "Int16",
+            "Float",
+            "Rgb565",
+            "Rgb8",
+            "Rgbx8",
+            "Rgba4",
+            "Rgba6",
+            "Rgba8"
+          ]
+        },
+        {
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      ]
+    }
+  }
+}

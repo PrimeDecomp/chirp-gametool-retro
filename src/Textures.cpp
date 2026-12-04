@@ -1,4 +1,5 @@
 #include "Sections.hpp"
+#include "retro/AssetPools.hpp"
 
 #include <format>
 #include <map>
@@ -94,13 +95,31 @@ void ProduceTextures(binary::ChirpBinaryTextures& source, Section& output,
   for (auto& [name, texture] : source.GetTextures()) {
     textures.emplace(name, texture.get());
   }
+  CAssetPool< std::string > imageFiles;
+  auto stageImage = [&](const gx::ChirpTexture& image, const fs::path& relative,
+                        const gx::ChirpTexture* owner, std::optional< unsigned > level) {
+    const auto& gxBytes = image.GetImageData();
+    const auto& palette = image.GetPaletteData();
+    auto key = std::format("{}/{}/{}/{}/{}/{}/", image.GetWidth(), image.GetHeight(),
+                           unsigned(image.GetFormat()), unsigned(image.GetPaletteFormat()),
+                           image.GetMipCount(), gxBytes.size());
+    if (!gxBytes.empty())
+      key.append(reinterpret_cast< const char* >(gxBytes.data()), gxBytes.size());
+    if (!palette.empty())
+      key.append(reinterpret_cast< const char* >(palette.data()), palette.size());
+    if (auto existing = imageFiles.Find(key))
+      return *existing;
+    auto path = "$/" + relative.generic_string();
+    images.push_back({owner, ResolveProjectPath(projectRoot, path), level});
+    imageFiles.Intern(std::move(key), path);
+    return path;
+  };
   for (auto& [name, texture] : textures) {
     const fs::path relative =
         fs::path("textures") /
         (MakeImageName(name) + (texture->GetFormat() == gx::TexFmt::CMPR ? ".dds" : ".tga"));
-    auto reference = "$/" + relative.generic_string();
     const auto [mask, rootMask] = DetectGeneratedLevels(*texture);
-    Value files(reference);
+    Value files;
     if (mask) {
       Tuple levels;
       for (unsigned i = 0; i < texture->GetMipCount(); ++i) {
@@ -111,13 +130,11 @@ void ProduceTextures(binary::ChirpBinaryTextures& source, Section& output,
         const auto file = i == 0 ? relative
                                  : relative.parent_path() / relative.stem() /
                                        std::format("mip-{:02}{}", i, relative.extension().string());
-        const auto path = "$/" + file.generic_string();
-        levels.emplace_back(path);
-        images.push_back({texture, ResolveProjectPath(projectRoot, path), i});
+        levels.emplace_back(stageImage(texture->GetMipImage(i), file, texture, i));
       }
       files = MakeValue(std::move(levels));
     } else {
-      images.push_back({texture, ResolveProjectPath(projectRoot, reference), {}});
+      files = Value(stageImage(*texture, relative, texture, {}));
     }
     AddRow(output,
            MakeFields(name, texture->GetWidth(), texture->GetHeight(),

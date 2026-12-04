@@ -34,6 +34,7 @@ add_library(chirp_retro STATIC
   src/RetroTexture.cpp
   src/TextureMip.cpp
   src/ResourceNames.cpp
+  src/MaterialSet.cpp
   src/Material.cpp
   src/Textures.cpp
   src/Userdata.cpp
@@ -49,6 +50,10 @@ target_link_libraries(retro-chirp PRIVATE chirp::retro)
 if(PROJECT_IS_TOP_LEVEL)
   include(CTest)
   if(BUILD_TESTING)
+    add_executable(retro-material-sets-test tests/MaterialSets.cpp)
+    target_link_libraries(retro-material-sets-test PRIVATE chirp::retro)
+    add_test(NAME retro-material-sets COMMAND retro-material-sets-test
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/material-sets" "${CMAKE_CURRENT_BINARY_DIR}")
     add_executable(retro-resource-names-test tests/ResourceNames.cpp)
     target_link_libraries(retro-resource-names-test PRIVATE chirp::retro)
     add_test(NAME resource-names COMMAND retro-resource-names-test "${CMAKE_CURRENT_BINARY_DIR}")

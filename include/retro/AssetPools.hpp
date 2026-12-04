@@ -19,6 +19,10 @@ public:
     m_entries.emplace(std::move(key), shared);
     return shared;
   }
+  std::shared_ptr< const T > Find(const std::string& key) const {
+    auto found = m_entries.find(key);
+    return found == m_entries.end() ? nullptr : found->second;
+  }
   size_t Size() const { return m_entries.size(); }
 
 private:

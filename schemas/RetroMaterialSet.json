@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RetroMaterialSet",
+  "type": "object",
+  "properties": {
+    "materials": {
+      "type": "array",
+      "items": {
+        "$ref": "RetroTypes.json#/$defs/chirmPath"
+      }
+    }
+  },
+  "required": [
+    "materials"
+  ],
+  "additionalProperties": false
+}

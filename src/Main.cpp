@@ -34,7 +34,8 @@ SOptions ParseArguments(int argc, char** argv) {
   if (argc < 4) {
     throw std::invalid_argument(
         "usage: retro-chirp produce|consume INPUT OUTPUT [--project-root "
-        "DIR] [--endian big|little] [--format Model|Texture|Material|Armature|RetroTexture] "
+        "DIR] [--endian big|little] [--format "
+        "Model|Texture|Material|Armature|RetroTexture|RetroMaterial|RetroMaterialSet] "
         "[--texture-definition CHIRM] [--name-map JSON [--asset-id HEX]]");
   }
 
@@ -88,7 +89,14 @@ SOptions ParseArguments(int argc, char** argv) {
       std::string format(value);
       format.front() =
           static_cast< char >(std::tolower(static_cast< unsigned char >(format.front())));
-      options.documentType = value == "RetroTexture" ? "retro_texture" : "chirp_" + format;
+      if (value == "RetroTexture")
+        options.documentType = "retro_texture";
+      else if (value == "RetroMaterial")
+        options.documentType = "retro_material";
+      else if (value == "RetroMaterialSet")
+        options.documentType = "retro_material_set";
+      else
+        options.documentType = "chirp_" + format;
     } else {
       throw std::invalid_argument("unknown option " + std::string(flag));
     }

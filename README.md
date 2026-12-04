@@ -52,3 +52,16 @@ retro-chirp consume 7ed253fb.chirb extracted --name-map prime-dehashing/output_j
 ```
 
 The same option accepts the 16-digit Corruption IDs in `md5/md5_resources_confirmed.json`. To share palettes across loads, pass one `retro::SAssetPools` to `LoadRetroTexture`. Palette keys include the dimensions, GX format and hardware bytes.
+
+## Retro material sets
+
+A `retro_material_set` lists `retro_material` files in surface-slot order. Each binding references one standard `chirp_material` TEV setup and supplies its own ordered texture references, vertex descriptors and attribute formats (VAT), and texture coordinate generators (TCG). TCG rows specify the GX generator type, source, matrix, normalization flag, and post-matrix. Surface slots can refer to the same binding across sets.
+
+The full example under `examples/material-sets` contains a two-surface panel, two material sets, three bindings, one shared TEV setup and two textures. The native fixtures are a Prime version 2 CMDL and an Echoes version 4 CMDL with their TXTR dependencies. The following commands round-trip a material set. Both directions retain its external references.
+
+```sh
+retro-chirp produce examples/material-sets/Default.chirm default.chirb --project-root examples/material-sets
+retro-chirp consume default.chirb default.chirm
+```
+
+Game adapters can call `LoadMaterialSet(path, projectRoot, pools)` to resolve the material graph. Reuse the same pools across loads to share matching bindings, TEV setups and palettes. The material-set test checks both native models' section extents, material offsets, texture slots, GX state and triangle indices against the resolved example.
