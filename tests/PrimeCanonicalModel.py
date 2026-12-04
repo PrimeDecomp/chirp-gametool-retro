@@ -71,6 +71,15 @@ def test(tool, root):
     check_draws("uv-seam", [[a, b, c, a, seam, d]], [(0x90, [a, b, c, a, seam, d])])
     check_draws("mixed", [[a, b, c, a, c, d, b, c, a, a, c, d]],
                 [(0xa0, [a, b, c, d]), (0x98, [b, c, a, d])])
+    # The embedded two-face fan saves six unpadded bytes but adds two draws.
+    # Both encodings occupy 640 bytes of GX FIFO storage after alignment.
+    residual = [a, b, c] * 11 + [a, b, c, a, c, d] + [a, b, c] * 22
+    check_draws("aligned-list", [residual], [(0x90, residual)])
+    # Equal-size strip/fan encodings retain the caller's triangle boundary.
+    strip = [a, b, c, c, b, d, c, d, a, a, d, b]
+    fan = [a, b, d, a, d, c, a, c, b]
+    check_draws("authored-boundary", [strip, fan],
+                [(0x98, [a, b, c, d, a, b]), (0xa0, [a, b, d, c, b])])
     full_list = [a, b, c] * 21845
     check_draws("draw-limit", [full_list, [a, b, c]], [(0x90, full_list), (0x90, [a, b, c])])
 

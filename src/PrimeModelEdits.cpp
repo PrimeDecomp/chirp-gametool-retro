@@ -6,6 +6,8 @@
 #include <cmath>
 #include <map>
 #include <numeric>
+#include <span>
+#include <tuple>
 
 namespace retro {
 namespace {
@@ -275,13 +277,47 @@ struct DrawPlan {
   DrawMode mode;
 };
 
+struct DrawRange {
+  size_t first, end;
+  DrawMode mode;
+};
+struct Encoding {
+  std::vector< DrawRange > draws;
+  size_t bytes = 0;
+  auto Cost() const {
+    // Prime pads once at the end of each surface's display list.
+    return std::tuple{(bytes + 31) / 32, draws.size(), bytes};
+  }
+};
+
+struct SharedEdge {
+  bool fan, oddStrip;
+};
+SharedEdge EdgeBefore(std::span< const GxCorner > corners, size_t triangle) {
+  const size_t i = 3 * triangle;
+  return {corners[i] == corners[i - 3] && corners[i + 1] == corners[i - 1],
+          corners[i] == corners[i - 1] && corners[i + 1] == corners[i - 2]};
+}
+
+void AddAuthoredDraw(Encoding& grouped, std::span< const GxCorner > corners, size_t first,
+                     size_t vertexBytes) {
+  const size_t count = corners.size() / 3;
+  bool fan = count > 1, strip = count > 1;
+  for (size_t t = 1; t < count && (fan || strip); ++t) {
+    auto edge = EdgeBefore(corners, t);
+    fan &= edge.fan;
+    strip &= t % 2 ? edge.oddStrip : edge.fan;
+  }
+  const auto mode = fan ? DrawMode::Fan : strip ? DrawMode::Strip : DrawMode::Triangles;
+  grouped.draws.push_back({first, first + count, mode});
+  grouped.bytes += 3 + vertexBytes * (fan || strip ? count + 2 : corners.size());
+}
+
 // Choose the smallest GX encoding that retains the submitted triangle and corner order.
 // For each prefix only the last draw can grow. A strip's winding alternates, so
 // track the cheapest even and odd length strips separately.
-void PackDraws(Tuple& draws, const std::vector< GxCorner >& corners, size_t vertexBytes,
-               u32 format) {
-  if (corners.empty())
-    return;
+void OptimizeDraws(Encoding& packed, std::span< const GxCorner > corners, size_t first,
+                   size_t vertexBytes) {
   const size_t triangleCount = corners.size() / 3;
   std::vector< DrawPlan > best{{0, 0, DrawMode::Triangles}};
   best.reserve(triangleCount + 1);
@@ -300,24 +336,39 @@ void PackDraws(Tuple& draws, const std::vector< GxCorner >& corners, size_t vert
     list = t ? cheaper(extend(list, 3 * vertexBytes), startList) : startList;
     // Previous (a,b,c) -> (a,c,d) extends a fan or an even-length strip.
     // Previous (a,b,c) -> (c,b,d) extends an odd-length strip.
-    size_t i = 3 * t;
-    bool fanEdge = t && corners[i] == corners[i - 3] && corners[i + 1] == corners[i - 1];
-    bool stripEdge = t && corners[i] == corners[i - 1] && corners[i + 1] == corners[i - 2];
-    fan = fanEdge ? cheaper(extend(fan, vertexBytes), startFan) : startFan;
-    auto nextEven = stripEdge ? std::optional(extend(oddStrip, vertexBytes)) : std::nullopt;
+    auto edge = t ? EdgeBefore(corners, t) : SharedEdge{};
+    fan = edge.fan ? cheaper(extend(fan, vertexBytes), startFan) : startFan;
+    auto nextEven = edge.oddStrip ? std::optional(extend(oddStrip, vertexBytes)) : std::nullopt;
     oddStrip =
-        fanEdge && evenStrip ? cheaper(extend(*evenStrip, vertexBytes), startStrip) : startStrip;
+        edge.fan && evenStrip ? cheaper(extend(*evenStrip, vertexBytes), startStrip) : startStrip;
     evenStrip = nextEven;
     auto winner = cheaper(list, cheaper(fan, oddStrip));
     best.push_back(evenStrip ? cheaper(winner, *evenStrip) : winner);
   }
 
-  auto firstDraw = draws.size();
+  auto firstDraw = packed.draws.size();
   for (size_t end = triangleCount; end;) {
     auto plan = best[end];
+    packed.draws.push_back({first + plan.firstTriangle, first + end, plan.mode});
+    end = plan.firstTriangle;
+  }
+  std::reverse(packed.draws.begin() + firstDraw, packed.draws.end());
+  packed.bytes += best.back().bytes;
+}
+
+constexpr size_t maxInputCorners = 65535;
+Tuple WriteDraws(std::span< const GxCorner > corners, const Encoding& authored, size_t vertexBytes,
+                 u32 format) {
+  Encoding packed;
+  for (size_t i = 0; i < corners.size(); i += maxInputCorners)
+    OptimizeDraws(packed, corners.subspan(i, std::min(maxInputCorners, corners.size() - i)), i / 3,
+                  vertexBytes);
+  const auto& chosen = authored.Cost() <= packed.Cost() ? authored : packed;
+  Tuple draws;
+  for (const auto& run : chosen.draws) {
     Tuple vertices;
-    for (size_t t = plan.firstTriangle; t < end; ++t) {
-      size_t firstCorner = (plan.mode == DrawMode::Triangles || t == plan.firstTriangle) ? 0 : 2;
+    for (size_t t = run.first; t < run.end; ++t) {
+      size_t firstCorner = (run.mode == DrawMode::Triangles || t == run.first) ? 0 : 2;
       for (size_t c = firstCorner; c < 3; ++c) {
         Tuple fields;
         for (auto index : corners[3 * t + c])
@@ -325,12 +376,11 @@ void PackDraws(Tuple& draws, const std::vector< GxCorner >& corners, size_t vert
         vertices.push_back(MakeValue(std::move(fields)));
       }
     }
-    Tuple draw{MakeValue(u32(plan.mode) | format)};
+    Tuple draw{MakeValue(u32(run.mode) | format)};
     draw.push_back(MakeValue(std::move(vertices)));
     draws.push_back(MakeValue(std::move(draw)));
-    end = plan.firstTriangle;
   }
-  std::reverse(draws.begin() + firstDraw, draws.end());
+  return draws;
 }
 
 void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
@@ -342,7 +392,7 @@ void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
   auto layout = Descriptor(AsTuple(mesh.at(4)), slot.descriptor);
   Bounds bounds;
   std::array< double, 3 > normal{};
-  Tuple draws;
+  Encoding authored;
   size_t vertexBytes = 0;
   for (const auto& field : layout)
     vertexBytes += field.max == 65535 ? 2 : 1;
@@ -351,6 +401,7 @@ void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
   for (size_t j = first; j < first + count; ++j) {
     auto& triangles = AsTuple(batches[j]);
     Require(triangles.size() % 3 == 0, "incomplete CHIRP triangle");
+    const size_t batchStart = corners.size();
     std::array< Vector, 3 > tri;
     for (size_t i = 0; i < triangles.size(); ++i) {
       auto& src = AsTuple(triangles[i]);
@@ -373,14 +424,15 @@ void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
           normal[k] += (double(tri[1][a]) - tri[0][a]) * (double(tri[2][b]) - tri[0][b]) -
                        (double(tri[1][b]) - tri[0][b]) * (double(tri[2][a]) - tri[0][a]);
         }
-        if (corners.size() == 65535) {
-          PackDraws(draws, corners, vertexBytes, format);
-          corners.clear();
-        }
       }
     }
+    for (size_t start = batchStart; start < corners.size(); start += maxInputCorners) {
+      auto group =
+          std::span(corners).subspan(start, std::min(maxInputCorners, corners.size() - start));
+      AddAuthoredDraw(authored, group, start / 3, vertexBytes);
+    }
   }
-  PackDraws(draws, corners, vertexBytes, format);
+  auto draws = WriteDraws(corners, authored, vertexBytes, format);
   Vector n{};
   auto mag = std::hypot(normal[0], normal[1], normal[2]);
   if (mag > 0)
