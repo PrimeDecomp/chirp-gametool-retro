@@ -170,7 +170,20 @@ the CMPR texture documents, run the example extractor with the same PAK and veri
 python3 examples/samus_project.py Metroid2.pak mp_resource_names_confirmed.json Samus --tool ./retro-chirp
 ```
 
-ANCS, CINF, CSKR, EVNT and DGRP support standalone text, binary and native conversion.
+The project keeps the Blender-facing `.cmdl.chirm` at the model's canonical path. Its
+`@retro nativeModel` points to the adjacent `.cmdl.layout.chirm`, which describes the native
+vertex tables, material records and GX primitive runs. Cook either document to a Prime 1 CMDL.
+Unchanged draws retain their original strips and fans. A vertex or per-corner UV edit can be
+cooked back into a Samus model with the same surface and draw grouping. Skin weights are
+authored in the separate CSKR document.
+
+For example, after enabling both Blender extensions, run the retail check from the repository:
+
+```sh
+blender -b --python-exit-code 1 --python tests/BlenderCmdlSkin.py -- Samus Metroid2.pak ./retro-chirp
+```
+
+ANCS, CMDL, CINF, CSKR, EVNT and DGRP support standalone text, binary and native conversion.
 PAK manifests resolve named roots and recursively cook supported resource types. The ANIM
 source directory supplies original game files named by eight-digit uppercase ID and the
 extension .ANIM. Resources whose native adapter is unavailable retain their references in

@@ -9,6 +9,7 @@ and array sizes in these formats come from the authored fields or array lengths.
 | retro_ancs | RACS | character_set, animation_set |
 | retro_ancs_part | RPRT | component |
 | retro_cinf | RCIN | bones, bone_directory |
+| [retro_cmdl](PrimeCmdl.md) | RCMD | model_header, material_sets, positions, normals, colors, uvs, optional short_uvs, surfaces |
 | retro_cskr | RCSK | vertex_groups, footer |
 | retro_evnt | REVT | events |
 | retro_dgrp | RDGP | members |

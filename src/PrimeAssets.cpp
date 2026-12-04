@@ -1,3 +1,4 @@
+#include "PrimeCmdl.hpp"
 #include "PrimeProject.hpp"
 #include "libchirp/ChirpBinarySectionManager.hpp"
 
@@ -972,14 +973,19 @@ bool EmptyPrimeResource(const SObjectTag& tag, std::span< const u8 > bytes) {
   return true;
 }
 bool IsPrimeDocument(std::string_view type) {
-  return std::ranges::any_of(formats, [&](const auto& f) { return f.type == type; });
+  return type == "retro_cmdl" ||
+         std::ranges::any_of(formats, [&](const auto& f) { return f.type == type; });
 }
 Document ReadPrimeAsset(std::string_view type, std::span< const u8 > bytes,
                         const RefResolver& resolve, const PartCallback& part) {
+  if (type == "retro_cmdl")
+    return ReadPrimeCmdl(bytes, resolve);
   return DecodeNative(bytes, resolve, GetKind(type), part);
 }
 std::vector< u8 > CookPrimeAsset(const Document& doc,
                                  const std::function< void(const Value&) >& visit) {
+  if (doc.mTypeName == "retro_cmdl")
+    return CookPrimeCmdl(doc, visit);
   if (doc.mTypeName == "retro_dgrp") {
     auto typed = doc;
     ConvertMixedLinks(typed, false);
@@ -989,6 +995,7 @@ std::vector< u8 > CookPrimeAsset(const Document& doc,
 }
 void RegisterPrimeSections() {
   static const bool registered = []() {
+    RegisterPrimeCmdlSection();
     Register< Asset::Ancs >();
     Register< Asset::Group >();
     Register< Asset::Skeleton >();
@@ -1000,6 +1007,8 @@ void RegisterPrimeSections() {
   (void)registered;
 }
 binary::ChirpBinary EncodePrime(const Document& doc) {
+  if (doc.mTypeName == "retro_cmdl")
+    return EncodePrimeCmdl(doc);
   binary::ChirpBinary file;
   file.SetVersion(0, 1);
   auto add = [&]< Asset Kind >() {
@@ -1030,7 +1039,9 @@ binary::ChirpBinary EncodePrime(const Document& doc) {
   }
   return file;
 }
-Document DecodePrime(binary::ChirpBinary& file, const fs::path&, std::string_view type) {
+Document DecodePrime(binary::ChirpBinary& file, const fs::path& root, std::string_view type) {
+  if (type == "retro_cmdl")
+    return DecodePrimeCmdl(file, root, type);
   auto read = [&]< Asset Kind >() {
     auto* section = file.FindSection< CPrimeSection< Kind > >(FormatOf(Kind).code);
     Require(section != nullptr, "missing Prime section");

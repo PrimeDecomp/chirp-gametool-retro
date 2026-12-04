@@ -54,7 +54,9 @@ def test(tool, work):
     # The same native material in a model and an area must read the external catalog.
     record = word(0, 0, 0, 0, 1, 0, 0, 0, 4, 0)
     material_set = word(0, 1, len(record)) + record
-    cmdl = (word(0xDEADBABE, 2) + bytes(28) + word(1, 1, len(material_set))).ljust(64, b"\0") + material_set
+    sections = [material_set.ljust((len(material_set) + 31) & ~31, b"\0"), b"", b"", b"", b"", bytes(32)]
+    header = word(0xDEADBABE, 2) + bytes(28) + word(len(sections), 1, *map(len, sections))
+    cmdl = header.ljust((len(header) + 31) & ~31, b"\0") + b"".join(sections)
     mrea = (word(0xDEADBEEF, 15) + bytes(52) + word(1, 0) + bytes(28) + word(len(material_set))).ljust(128, b"\0") + material_set
     materials_pak = work / "Materials.pak"
     archive(materials_pak, [], [(("CMDL", 1), cmdl, True), (("MREA", 2), mrea, False)])
