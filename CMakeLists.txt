@@ -61,6 +61,7 @@ add_library(chirp_retro STATIC
   src/PrimeMaterials.cpp
   src/PrimeGraphics.cpp
   src/PrimeAssets.cpp
+  src/PrimeArmature.cpp
   src/PrimeCmdl.cpp
   src/PrimeModelEdits.cpp
   src/PrimePakCook.cpp
@@ -99,6 +100,7 @@ if(PROJECT_IS_TOP_LEVEL)
   if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME prime-project COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/PrimeProject.py" $<TARGET_FILE:retro-chirp>)
+    add_test(NAME prime-armature COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/PrimeArmature.py" $<TARGET_FILE:retro-chirp>)
     add_test(NAME prime-cmdl-skin COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/PrimeCmdl.py" $<TARGET_FILE:retro-chirp>)
     add_executable(retro-model-uncooker-test tests/ModelUncooker.cpp)
     target_link_libraries(retro-model-uncooker-test PRIVATE chirp::retro)

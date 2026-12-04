@@ -203,11 +203,11 @@ def test(tool, work):
 
     # Empty typed documents preserve identity even when their native headers occupy bytes.
     events = work / "Events.pak"
-    empty_event = word(2, 0, 0, 0, 0) + bytes([255]) * 12
+    empty_event = word(2, 0, 0, 0, 0)
     event_ids = [("EVNT", i) for i in (10, 11)]
     empty_anims = [("ANIM", i) for i in (20, 21)]
     archive(events, [(str(i), tag) for i, tag in enumerate(event_ids + empty_anims)],
-            [(tag, empty_event, bool(i)) for i, tag in enumerate(event_ids)] +
+            [(tag, empty_event if i else empty_event.ljust(32, b"\xff"), bool(i)) for i, tag in enumerate(event_ids)] +
             [(tag, b"", bool(i)) for i, tag in enumerate(empty_anims)])
     empty = work / "empty-assets"
     run("uncook-paks", empty, events)
@@ -217,6 +217,23 @@ def test(tool, work):
         cooked = work / (doc.stem + ".EVNT")
         run("cook", doc, cooked)
         assert cooked.read_bytes() == empty_event
+        assert "nativeAlignment" not in doc.read_text()
+        legacy = work / "padded-legacy.chirm"
+        legacy.write_text(doc.read_text().replace("%events%", "%events%\nnativeAlignment = 32"))
+        run("format", legacy, work / "formatted-event.chirm")
+        assert "nativeAlignment" not in (work / "formatted-event.chirm").read_text()
+        run("cook", legacy, work / (doc.stem + "-legacy.EVNT"))
+        assert (work / (doc.stem + "-legacy.EVNT")).read_bytes() == empty_event
+
+    # Container padding and compression do not change a populated resource's content key.
+    aligned = work / "aligned.pak"
+    payload = group(("ANIM", 9))
+    archive(aligned, [("groups/A", ("DGRP", 31)), ("groups/B", ("DGRP", 32))],
+            [(("DGRP", 31), payload, True), (("DGRP", 32), payload.ljust(32, b"\xff"), False),
+             (("ANIM", 9), b"clip", True)])
+    aliased = work / "aligned"
+    run("uncook-paks", aliased, aligned)
+    assert len(list(aliased.glob("groups/*.chirm"))) == 1
 
     # Canonical names each retain a document, and unnamed aliases share only with other unnamed assets.
     cp = ["$/one.ani", "$/two.ani"]

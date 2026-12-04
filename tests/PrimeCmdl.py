@@ -77,8 +77,8 @@ def check(tool, root):
             edited = before + "%positions%" + positions.replace("(2.0, 0.0, 0.0)", "(1.5, 0.0, 0.0)", 1)
             expected = native[:first_position] + struct.pack(">f", 1.5) + native[first_position + 4:]
         else:
-            assert '("bone", 7)' in text
-            edited = text.replace('("bone", 7)', '("bone", 8)', 1)
+            assert '("bone", "Segment_7")' in text
+            edited = text.replace('("bone", "Segment_7")', '("bone", "Segment_8")', 1)
             expected = native[:8] + word(8) + native[12:]
         source.write_text(edited)
         cooked = root / f"edited.{kind}"

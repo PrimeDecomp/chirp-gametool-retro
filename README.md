@@ -175,7 +175,10 @@ The project keeps the Blender-facing `.cmdl.chirm` at the model's canonical path
 vertex tables, material records and GX primitive runs. Cook either document to a Prime 1 CMDL.
 Unchanged draws retain their original strips and fans. A vertex or per-corner UV edit can be
 cooked back into a Samus model with the same surface and draw grouping. Skin weights are
-authored in the separate CSKR document.
+authored by bone name in the separate CSKR document. The CINF at the character’s canonical
+path is a standard CHIRP armature. Its ordered `bodyPartsToKeep` list identifies the native
+body parts. Segment gaps retain their joint slots when used by skins. Standalone native
+cooking writes the logical resource length, and the PAK writer handles storage alignment.
 
 For example, after enabling both Blender extensions, run the retail check from the repository:
 

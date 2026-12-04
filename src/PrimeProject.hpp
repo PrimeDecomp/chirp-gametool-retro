@@ -16,6 +16,7 @@ void ExportPrimePaks(std::vector< fs::path > inputs, const fs::path& project,
                      const fs::path& materialCatalog = {});
 using PartCallback = std::function< void(std::string_view, std::span< const u8 >, Value&) >;
 bool EmptyAncsComponent(std::string_view, const Value&);
+void TrimPrimeStoragePadding(const SObjectTag&, std::vector< u8 >&);
 bool EmptyPrimeResource(const SObjectTag&, std::span< const u8 >);
 bool IsPartReference(const Value&, std::string_view kind = {});
 void NormalizePartLinks(Value&, unsigned depth = 0);

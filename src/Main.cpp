@@ -1,3 +1,4 @@
+#include "PrimeArmature.hpp"
 #include "PrimeProject.hpp"
 #include "Sections.hpp"
 #include "libchirp/section/ChirpBinaryTextures.hpp"
@@ -201,6 +202,10 @@ void ConvertFile(const SOptions& options) {
                              [](unsigned char c) { return char(std::tolower(c)); });
       if (type == "retro_cmdl" && doc.mTypeName == "chirp_model")
         doc = retro::ApplyPrimeModelEdits(doc, options.projectRoot);
+      if (type == "retro_cinf" && doc.mTypeName == "chirp_armature")
+        doc = retro::PrimeSkeleton(doc);
+      if (type == "retro_cskr")
+        retro::ResolveSkinBones(doc, options.projectRoot);
       retro::Require(type == doc.mTypeName, "native output type differs from source document");
       if (doc.mTypeName == "retro_ancs")
         retro::ExpandAncs(doc, options.projectRoot);
@@ -247,6 +252,18 @@ void ConvertFile(const SOptions& options) {
         });
         if (std::holds_alternative< u32 >(*options.identity))
           props.push_back({"assetID", value, {}});
+      } else if (document.mTypeName == "chirp_armature") {
+        auto block = std::ranges::find(document.mUserData, "retro",
+                                       &retro::Document::UserData::mNamespaceName);
+        if (block == document.mUserData.end()) {
+          block = document.mUserData.emplace(document.mUserData.end());
+          block->mNamespaceName = "retro";
+        }
+        std::erase_if(block->mFields, [](const auto& f) {
+          return f.mName == "assetID" || f.mName == "resourceIdentity";
+        });
+        if (std::holds_alternative< u32 >(*options.identity))
+          block->mFields.push_back({"assetID", value, {}});
       } else if (document.mTypeName == "chirp_model") {
         auto* section = document.FindSection("userdata");
         retro::Tuple* members = nullptr;
