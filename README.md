@@ -120,3 +120,5 @@ Build the `retro-blender` target with `-DRETRO_BUILD_BLENDER=ON`. Install `blend
 To run the Blender render regression, set `CHIRP_BLENDER_PACKAGE_DIR` to the build directory containing CHIRP's `chirp_io` package and run CTest. The test checks skinned and world geometry after saving and reopening the blend file.
 
 The Retro Blender plugin requires CHIRM Model I/O 0.2.0. It resolves each Retro material binding and supplies its complete TEV setup to the base extension, including untextured stages. View-relative normal projections use the Blender camera. The game tool retains ownership of native resource IDs, cooked layouts and texture encoding.
+
+The Retro extension 0.2.1 adds **Retro UV Animation** to the Shader Editor's **Add** menu. An imported animated sample connects its coordinate source to one node and feeds the node's UV output to the image texture. Scroll, rotation and filmstrip nodes expose their parameters and scene-driven time in seconds. Projection nodes select UV, world position or world normal input. These controls are saved in the Blender scene. The source animation definitions are in the Retro binding's `TCG` table.

@@ -10,6 +10,7 @@ base_dir, retro_dir, project = map(Path, sys.argv[sys.argv.index("--") + 1:])
 sys.path[:0] = [str(base_dir), str(retro_dir)]
 import chirp_io
 import chirp_retro
+from chirp_retro import animation
 
 chirp_io.register()
 chirp_retro.register()
@@ -145,16 +146,24 @@ assert [labels[str(i)]["name"] for i in range(2)] == ["$/Default.chirm", "$/Alte
 face_slots = [p.material_index for p in mesh.polygons]
 default = list(mesh.materials)
 assert len(default) == 2
-assert any(n.type == "VECTOR_ROTATE" for n in default[1].node_tree.nodes)
+
+def generators(material):
+    return [n for n in material.node_tree.nodes if isinstance(n, animation.UVAnimation)]
+
+assert {n.mode for mat in default for n in generators(mat)} == {2, 3}
+assert all(n.type not in {"VECTOR_ROTATE", "MATH", "VALUE"} for mat in default for n in mat.node_tree.nodes)
+scroll = next(n for n in generators(default[0]) if n.mode == 2)
+assert scroll.inputs["Coordinates"].is_linked and scroll.outputs["UV"].is_linked
 scene = bpy.context.scene
 scene.render.fps = 24
 scene.render.fps_base = 1.25
 scene.frame_set(scene.frame_start + 24)
-clock = default[0].node_tree.nodes["Retro animation seconds"]
-assert abs(clock.outputs[0].default_value - 1.25) < 1e-6
+assert abs(scroll.inputs["Seconds"].default_value - 1.25) < 1e-6
+scroll.inputs["U Speed"].default_value = .625
 assert bpy.ops.chirm.select_material_set(collection=panel_name, index=1) == {"FINISHED"}
 assert [p.material_index for p in mesh.polygons] == face_slots
 assert all(a != b and a["chirm_binding"] == b["chirm_binding"] for a, b in zip(default, mesh.materials))
+assert {n.mode for mat in mesh.materials for n in generators(mat)} == {2, 3, 6}
 saved = project / "Panel-sets.blend"
 bpy.ops.wm.save_as_mainfile(filepath=str(saved))
 bpy.ops.wm.open_mainfile(filepath=str(saved))
@@ -166,3 +175,27 @@ assert round_doc["namespaces"]["retro"]["materialSets"] == ["$/Default.chirm", "
 assert [r[1] for r in model.rows(round_doc, "meshes")] == ["0", "1"]
 assert bpy.ops.chirm.select_material_set(collection=panel_name, index=0) == {"FINISHED"}
 assert [p.material_index for p in panel.objects[0].data.polygons] == face_slots
+
+scroll = next(n for n in generators(panel.objects[0].data.materials[0]) if n.mode == 2)
+assert scroll.inputs["U Speed"].default_value == .625
+bpy.context.scene.frame_set(bpy.context.scene.frame_start + 48)
+assert abs(scroll.inputs["Seconds"].default_value - 2.5) < 1e-6
+
+# Projections share group implementations while retaining socket values per instance.
+tree = bpy.data.materials.new("Projection test")
+tree.use_nodes = True
+tree = tree.node_tree
+geometry = tree.nodes.new("ShaderNodeNewGeometry")
+for mode in (0, 1, 6, 7):
+    params = (.5, 2.) if mode == 7 else ()
+    for source, label in ((0, "POSITION"), (1, "NORMAL"), (4, "UV")):
+        node = animation.animation_node(tree, geometry.outputs["Normal"], mode, params, source).node
+        assert node.coordinate_source == label
+        assert node.inputs["Coordinates"].is_linked and node.node_tree.nodes.get("Group Output")
+        if mode == 7:
+            assert node.inputs["Camera Offset Scale"].default_value == 2.
+
+for mode in (4, 5):
+    node = animation.animation_node(tree, geometry.outputs["Position"], mode, (2., 4., .25, .5), 4).node
+    assert [node.inputs[key].default_value for key, _ in node.parameters] == [2., 4., .25, .5]
+    assert node.inputs["Coordinates"].is_linked

@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import bpy
 
 from . import _retro
-from .animation import animate_uv, projected_uv
+from .animation import animation_node
 
 base = None
 
@@ -133,11 +133,9 @@ class ModelMaterials:
                     self.images[reference] = (image, wrap_s, wrap_t, mag)
                 image, wrap_s, wrap_t, mag = self.images[reference]
                 transform = None
-                if animation and animation[0] in (2, 3, 4, 5):
+                if animation:
                     mode, params = animation
-                    transform = partial(animate_uv, mode=mode, params=params)
-                elif animation and animation[0] in (0, 1, 6, 7):
-                    transform = partial(projected_uv, mode=animation[0], params=animation[1], source=source)
+                    transform = partial(animation_node, mode=mode, params=params, source=source)
                 samples.append(base.TextureStage(image, channel, wrap_s, wrap_t, mag, transform))
             used = {b[1]-4 for b in bindings if b and 4 <= b[1] < 12}
             if any(self.masks.get(slot, 0) & (1 << ch) and ch not in used for ch in range(8)):
