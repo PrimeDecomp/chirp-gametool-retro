@@ -266,36 +266,107 @@ std::vector< VertexField > Descriptor(const Tuple& authored, u32 vat) {
   Require((vat & 3) != 0, "surface material must reference position");
   return selected;
 }
+enum class DrawMode : u8 { Triangles = 0x90, Strip = 0x98, Fan = 0xa0 };
+using GxCorner = std::vector< u16 >;
+
+struct DrawPlan {
+  size_t bytes;
+  size_t firstTriangle;
+  DrawMode mode;
+};
+
+// Choose the smallest GX encoding that retains the submitted triangle and corner order.
+// For each prefix only the last draw can grow. A strip's winding alternates, so
+// track the cheapest even and odd length strips separately.
+void PackDraws(Tuple& draws, const std::vector< GxCorner >& corners, size_t vertexBytes,
+               u32 format) {
+  if (corners.empty())
+    return;
+  const size_t triangleCount = corners.size() / 3;
+  std::vector< DrawPlan > best{{0, 0, DrawMode::Triangles}};
+  best.reserve(triangleCount + 1);
+  DrawPlan list{}, fan{}, oddStrip{};
+  std::optional< DrawPlan > evenStrip;
+  auto extend = [](DrawPlan plan, size_t extra) {
+    plan.bytes += extra;
+    return plan;
+  };
+  auto cheaper = [](DrawPlan a, DrawPlan b) { return a.bytes <= b.bytes ? a : b; };
+  for (size_t t = 0; t < triangleCount; ++t) {
+    const size_t open = best.back().bytes + 3 + 3 * vertexBytes; // opcode + u16 count
+    DrawPlan startList{open, t, DrawMode::Triangles};
+    DrawPlan startFan{open, t, DrawMode::Fan};
+    DrawPlan startStrip{open, t, DrawMode::Strip};
+    list = t ? cheaper(extend(list, 3 * vertexBytes), startList) : startList;
+    // Previous (a,b,c) -> (a,c,d) extends a fan or an even-length strip.
+    // Previous (a,b,c) -> (c,b,d) extends an odd-length strip.
+    size_t i = 3 * t;
+    bool fanEdge = t && corners[i] == corners[i - 3] && corners[i + 1] == corners[i - 1];
+    bool stripEdge = t && corners[i] == corners[i - 1] && corners[i + 1] == corners[i - 2];
+    fan = fanEdge ? cheaper(extend(fan, vertexBytes), startFan) : startFan;
+    auto nextEven = stripEdge ? std::optional(extend(oddStrip, vertexBytes)) : std::nullopt;
+    oddStrip =
+        fanEdge && evenStrip ? cheaper(extend(*evenStrip, vertexBytes), startStrip) : startStrip;
+    evenStrip = nextEven;
+    auto winner = cheaper(list, cheaper(fan, oddStrip));
+    best.push_back(evenStrip ? cheaper(winner, *evenStrip) : winner);
+  }
+
+  auto firstDraw = draws.size();
+  for (size_t end = triangleCount; end;) {
+    auto plan = best[end];
+    Tuple vertices;
+    for (size_t t = plan.firstTriangle; t < end; ++t) {
+      size_t firstCorner = (plan.mode == DrawMode::Triangles || t == plan.firstTriangle) ? 0 : 2;
+      for (size_t c = firstCorner; c < 3; ++c) {
+        Tuple fields;
+        for (auto index : corners[3 * t + c])
+          fields.push_back(MakeValue(index));
+        vertices.push_back(MakeValue(std::move(fields)));
+      }
+    }
+    Tuple draw{MakeValue(u32(plan.mode) | format)};
+    draw.push_back(MakeValue(std::move(vertices)));
+    draws.push_back(MakeValue(std::move(draw)));
+    end = plan.firstTriangle;
+  }
+  std::reverse(draws.begin() + firstDraw, draws.end());
+}
+
 void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
              const std::vector< PrimeSlot >& slots, size_t material, size_t first, size_t count) {
   auto slot = slots.at(material);
   Require(!slot.packedUv || geometry.fixedNormals || !(slot.descriptor & 12),
           "GX format 2 requires fixed-point normals when normals are enabled");
-  const u32 opcode = 0x90 | (slot.packedUv ? 2 : geometry.fixedNormals ? 1 : 0);
+  const u32 format = slot.packedUv ? 2 : geometry.fixedNormals ? 1 : 0;
   auto layout = Descriptor(AsTuple(mesh.at(4)), slot.descriptor);
   Bounds bounds;
   std::array< double, 3 > normal{};
   Tuple draws;
+  size_t vertexBytes = 0;
+  for (const auto& field : layout)
+    vertexBytes += field.max == 65535 ? 2 : 1;
+  std::vector< GxCorner > corners;
   const auto& batches = AsTuple(mesh.at(5));
   for (size_t j = first; j < first + count; ++j) {
     auto& triangles = AsTuple(batches[j]);
     Require(triangles.size() % 3 == 0, "incomplete CHIRP triangle");
-    Tuple corners;
     std::array< Vector, 3 > tri;
     for (size_t i = 0; i < triangles.size(); ++i) {
       auto& src = AsTuple(triangles[i]);
       Require(src.size() == AsTuple(mesh.at(4)).size(), "invalid corner width");
-      Tuple dst;
+      GxCorner dst;
+      dst.reserve(layout.size());
       for (auto [attribute, source, limit] : layout) {
         auto index = geometry.corner(attribute, AsInteger(src.at(source)), slot.packedUv);
         Require(index <= limit, "index exceeds material's GX field width");
-        dst.push_back(MakeValue(index));
+        dst.push_back(static_cast< u16 >(index));
         if (attribute == Attr::Position) {
           tri[i % 3] = V3(geometry.positions[index]);
           bounds.Add(tri[i % 3]);
         }
       }
-      corners.push_back(MakeValue(std::move(dst)));
+      corners.push_back(std::move(dst));
       if (i % 3 == 2) {
         for (size_t k = 0; k < 3; ++k) {
           auto a = (k + 1) % 3, b = (k + 2) % 3;
@@ -303,14 +374,13 @@ void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
                        (double(tri[1][b]) - tri[0][b]) * (double(tri[2][a]) - tri[0][a]);
         }
         if (corners.size() == 65535) {
-          draws.push_back(MakeTuple(opcode, corners));
+          PackDraws(draws, corners, vertexBytes, format);
           corners.clear();
         }
       }
     }
-    if (!corners.empty())
-      draws.push_back(MakeTuple(opcode, corners));
   }
+  PackDraws(draws, corners, vertexBytes, format);
   Vector n{};
   auto mag = std::hypot(normal[0], normal[1], normal[2]);
   if (mag > 0)

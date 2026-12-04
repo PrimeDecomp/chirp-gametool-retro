@@ -44,6 +44,36 @@ def test(tool, root):
     assert materials[0]["animations"][0] == (2, (0.0, 0.0, 0.25, -0.5))
     assert [s[64] for s in orig[sets+5:]] == [0x90, 0x90]
 
+    # Decode the native draws independently. Each panel corner has three u16 indices.
+    template = model.read_text()
+    a, b, c, d = [(i, 0, i) for i in range(4)]
+    original_batch = "(((0, 0, 0), (1, 0, 1), (2, 0, 2)))"
+
+    def check_draws(label, batches, expected):
+        source = root / (label + ".chirm")
+        encoded = ", ".join("(" + ", ".join(map(str, batch)) + ")" for batch in batches)
+        source.write_text(template.replace(original_batch, "(" + encoded + ")", 1))
+        _, variants, sections = cook(label, source)
+        surface = sections[variants + 5]
+        offset = 64
+        commands = []
+        while offset < len(surface) and surface[offset]:
+            opcode, count = struct.unpack_from(">BH", surface, offset)
+            offset += 3
+            vertices = list(struct.iter_unpack(">HHH", surface[offset:offset + 6 * count]))
+            offset += 6 * count
+            commands.append((opcode, vertices))
+        assert commands == expected, label
+
+    check_draws("strip", [[a, b, c], [c, b, d, c, d, a, a, d, b]], [(0x98, [a, b, c, d, a, b])])
+    check_draws("fan", [[a, b, c, a, c, d, a, d, b]], [(0xa0, [a, b, c, d, b])])
+    seam = (c[0], c[1], b[2])
+    check_draws("uv-seam", [[a, b, c, a, seam, d]], [(0x90, [a, b, c, a, seam, d])])
+    check_draws("mixed", [[a, b, c, a, c, d, b, c, a, a, c, d]],
+                [(0xa0, [a, b, c, d]), (0x98, [b, c, a, d])])
+    full_list = [a, b, c] * 21845
+    check_draws("draw-limit", [full_list, [a, b, c]], [(0x90, full_list), (0x90, [a, b, c])])
+
     # Pass through canonical CHIRB. The two variants and their links survive.
     for endian in ("big", "little"):
         binary = root / f"panel-{endian}.chirb"

@@ -8,8 +8,10 @@ The Samus project uses a canonical `chirp_model` for each character model. Its
 vertex tables supply positions in the CSKR weight order. Mesh rows supply the
 triangles, corner attributes and material slots. The cooker resolves
 `@retro.materialSets` to compile the GX materials, rebuilds the bounds, and emits
-GX triangle lists. The original strip and fan encodings can yield different
-display-list sizes for the same triangles.
+GX triangle lists, strips and fans. Within each block of up to 65,535 input
+corners on a surface, the cooker minimizes command and corner bytes while
+preserving triangle order, winding and every enabled corner attribute. Native
+draw boundaries can change for the same triangles.
 
 Model flags can be edited directly in the canonical CHIRM. For example, the
 Varia Suit uses `modelFlags = 0x1 | 0x4`. The Retro reader also recognizes
