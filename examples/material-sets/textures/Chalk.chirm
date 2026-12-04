@@ -1,0 +1,12 @@
+chirp_texture
+
+%textures%
+count 1
+
+# One 8x4 GX I8 tile. The TGA supplies the source texels.
+%{
+    "Chalk", 8, 4, 0, 1, I8, IA8,
+    Repeat, Repeat, Near, Near, Aniso_1,
+    false, false, 0.0, 0.0, 0.0,
+    "$/textures/Chalk.tga"
+}%

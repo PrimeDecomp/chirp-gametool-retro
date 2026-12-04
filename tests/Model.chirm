@@ -1,0 +1,23 @@
+chirp_model
+
+@mesh
+{
+    @selection
+    {
+        previous = null
+        visible = true
+    }
+}
+
+%vertex_attributes%
+count 2
+%{ Position, PositionXyz, Float, 0, ((1, 2, 3), (4, 5, 6), (7, 8, 9)) }%
+%{ TexCoord0, TexCoordSt, Float, 0, ((0, 0), (0.5, 0.5), (1, 1)) }%
+
+%meshes%
+count 1
+%{
+    "Triangle", "Surface", (1, 2, 3), (7, 8, 9),
+    ((Position, Index16), (TexCoord0, Index16)),
+    (((0, 2), (1, 0), (2, 1)))
+}%

@@ -1,0 +1,24 @@
+retro_material
+
+# Texture slots, vertex descriptors and generators belong to this binding.
+# VAT rows give the attribute, descriptor, component size, storage type and fractional bits.
+# TCG rows name this material's UV animations. Each UV slot selects one by name.
+@retro
+{
+    TEV      = "$/materials/SampleTexture.chirm"
+    textures = ("$/textures/Chalk.chirm", "$/textures/Slate.chirm")
+    VAT      = (
+        (Position, Index16, PositionXyz, Float, 0),
+        (Normal, Index16, NormalXyz, Float, 0),
+        (TexCoord0, Index16, TexCoordSt, Float, 0),
+        (TexCoord1, Index16, TexCoordSt, Float, 0)
+    )
+    TCG = (
+        ("Drift", UVScroll, (0.5, 0.0, -0.125, 0.25)),
+        ("Spin", UVRotation, (0.5, 0.125))
+    )
+    uvSlots = (
+        (Mtx_3_4, Tex_1, "Spin"),
+        (Mtx_3_4, Tex_0, "Drift")
+    )
+}

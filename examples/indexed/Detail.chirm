@@ -1,0 +1,8 @@
+retro_texture
+
+# This texture uses the same palette document as Checker.
+@retro
+{
+    CTexture         = "$/textures/Detail.chirm"
+    CGraphicsPalette = "$/palettes/Shared.chirm"
+}

@@ -1,0 +1,10 @@
+retro_material_set
+
+# The surface material index selects a slot in this ordered list.
+@retro
+{
+    materials = (
+        "$/materials/Slate.chirm",
+        "$/materials/Chalk.chirm"
+    )
+}

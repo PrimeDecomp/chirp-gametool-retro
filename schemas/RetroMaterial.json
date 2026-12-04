@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RetroMaterial",
+  "type": "object",
+  "properties": {
+    "TEV": {
+      "$ref": "RetroTypes.json#/$defs/chirmPath"
+    },
+    "textures": {
+      "type": "array",
+      "items": {
+        "$ref": "RetroTypes.json#/$defs/chirmPath"
+      },
+      "maxItems": 8
+    },
+    "VAT": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "$ref": "RetroTypes.json#/$defs/VtxAttribute"
+              },
+              {
+                "$ref": "RetroTypes.json#/$defs/VtxAttributeType"
+              }
+            ],
+            "minItems": 2,
+            "items": false
+          },
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "$ref": "RetroTypes.json#/$defs/VtxAttribute"
+              },
+              {
+                "$ref": "RetroTypes.json#/$defs/VtxAttributeType"
+              },
+              {
+                "$ref": "RetroTypes.json#/$defs/VtxComponentSize"
+              },
+              {
+                "$ref": "RetroTypes.json#/$defs/VtxComponentType"
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 31
+              }
+            ],
+            "minItems": 5,
+            "items": false
+          }
+        ]
+      },
+      "maxItems": 21
+    },
+    "TCG": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "RetroTypes.json#/$defs/UVAnimation"
+      }
+    },
+    "uvSlots": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "$ref": "RetroTypes.json#/$defs/TexGenType"
+          },
+          {
+            "$ref": "RetroTypes.json#/$defs/TexGenSrc"
+          },
+          {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        ],
+        "minItems": 3,
+        "items": false
+      }
+    }
+  },
+  "required": [
+    "TEV",
+    "textures",
+    "VAT",
+    "TCG",
+    "uvSlots"
+  ],
+  "additionalProperties": false
+}

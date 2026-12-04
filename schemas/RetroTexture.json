@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "retro_texture @retro",
+  "type": "object",
+  "required": [
+    "CTexture"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "CTexture": {
+      "$ref": "#/$defs/chirmPath"
+    },
+    "CGraphicsPalette": {
+      "$ref": "#/$defs/chirmPath"
+    },
+    "storedImageBytes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    }
+  },
+  "$defs": {
+    "chirmPath": {
+      "$ref": "RetroTypes.json#/$defs/chirmPath"
+    }
+  }
+}

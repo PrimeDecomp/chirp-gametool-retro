@@ -1,0 +1,9 @@
+retro_texture
+
+# Each role points to an ordinary chirp_texture document in this project.
+@retro
+{
+    CTexture         = "$/textures/Checker.chirm"
+    CGraphicsPalette = "$/palettes/Shared.chirm"
+
+}
