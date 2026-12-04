@@ -8,13 +8,14 @@ and array sizes in these formats come from the authored fields or array lengths.
 | --- | --- | --- |
 | retro_ancs | RACS | character_set, animation_set |
 | retro_ancs_part | RPRT | component |
-| retro_cinf | RCIN | bones, bone_directory |
+| chirp_armature (CINF) | CJNT, CSKN, CUSR | joints, skin, Retro fields |
+| [retro_cmdl](PrimeCmdl.md) | RCMD | model_header, material_sets, positions, normals, colors, uvs, optional short_uvs, surfaces |
 | retro_cskr | RCSK | vertex_groups, footer |
 | retro_evnt | REVT | events |
 | retro_dgrp | RDGP | members |
 | retro_pak | Text manifest | named_resources |
 
-Native assets have a nativeAlignment property of 1 or 32. A mapped child reference contains
+Standalone cookers write the logical payload. The PAK writer aligns the stored buffers to 32-byte boundaries. Older documents with nativeAlignment remain readable. A mapped child reference contains
 only its project-relative CHIRM filename, including the native extension. For example:
 
 ```text
@@ -54,9 +55,31 @@ The animation_set row contains the table count, named meta-animation trees, tran
 default transition. Tables 2, 3 and 4 add additive settings, half transitions and ANIM/EVNT
 pairs respectively. Each root section references its component document. A component has one row containing its kind and value. A repeated populated record or list may be replaced by its component path. Empty sets belong to their individual ANCS, and empty nested records stay inline. Each ANIM child has a zero-byte CHIRM.
 
-A CINF bone row contains its ID, parent, position and linked bone IDs. The bone_directory row
-contains build order and name-to-bone entries. Each CSKR vertex group has ordered bone/weight
-pairs and a run length. The footer row contains the two native footer tables. A 0xffffffff
+CINF uses the standard CHIRP armature schema. Joint row zero corresponds to Prime 1's
+`CSegId::Root()` (3). Joint row `i` corresponds to segment `i + 3`. The runtime values
+Null (0), Character (2) and Invalid (255) have no authoring joints. A root parent is 65535 in CHIRP.
+
+The ordered `@retro.bodyPartsToKeep` list names the segments in the native body-part list.
+The conversion follows `CHierarchyPoseBuilder::BuildIntoHeirarchy` by visiting parents before
+their children and prepending each new child to its parent's sibling chain. CINF supplies
+absolute unrotated bind origins. Joint translations are parent-relative, and CSKN inverse
+bind matrices retain the original absolute rest positions at float precision.
+
+When a segment is missing between two IDs, the joint table retains its slot. The uncooker
+uses stored names, parent IDs and connected-part records. It also checks CINFs in the supplied
+PAKs for a rig whose surviving names, IDs and parent chains agree. A compatible rig can
+supply a pruned joint's name, parent and rest position. An unresolved slot is named `Segment_N`
+and placed at its inferred parent's origin, or at the root when there is no recorded edge.
+The cooker collapses unkept ancestors when rebuilding ordinary CINF parent links. Exceptional
+native record order, adjacency, name aliases and references to absent parents are represented
+with the optional editable fields `cinfNodeOrder`, `cinfConnections`, `cinfNames` and `cinfParents`.
+
+CSKR vertex groups store ordered bone-name/weight pairs and a vertex run length. Their
+`armature` reference comes from the ANCS character's skin/skeleton pair and also applies to
+its frozen skin. During cooking, a name selects the corresponding armature joint and native
+segment. A standalone skin with no available CINF uses `Segment_N` names. RCSK revision
+0.2 carries the armature reference and influence names. Legacy RCIN and numeric RCSK
+files remain readable. The footer row contains the two native footer tables. A 0xffffffff
 table count selects a single value, otherwise each entry has three words.
 
 EVNT has one record with its revision and ordered Boolean, integer and particle events,
@@ -67,7 +90,7 @@ plus sound events in revision 2. Particle entries use child references.
 Each named_resources row starts with its unique, case-preserved PAK directory name. Row order
 and resource table offsets have no bearing on identity. A reference row contains the name,
 the string "reference" and a child reference. An inline group row contains the name,
-"group", its identity, its ordered tuple of member references and native alignment. A
+"group", its identity, its ordered tuple of member references. A
 standalone DGRP stores one member reference per row. The PAK manifest contains only named
 roots. Referenced documents supply the dependency graph.
 

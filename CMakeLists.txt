@@ -10,7 +10,7 @@ if(NOT TARGET chirp::text)
     include(FetchContent)
     FetchContent_Declare(chirp_source
       GIT_REPOSITORY https://github.com/AxioDL/CHIRP.git
-      GIT_TAG a8e2575e3c086018424bf5c3299e8f96dd8bcaa8
+      GIT_TAG 3bac592dc47d3a350476400cc69a253bd3df4000
       GIT_CONFIG "submodule.extern/athena.url=https://github.com/libAthena/athena.git"
       GIT_SUBMODULES_RECURSE TRUE)
     FetchContent_MakeAvailable(chirp_source)
@@ -61,6 +61,10 @@ add_library(chirp_retro STATIC
   src/PrimeMaterials.cpp
   src/PrimeGraphics.cpp
   src/PrimeAssets.cpp
+  src/PrimeArmature.cpp
+  src/PrimeCmdl.cpp
+  src/PrimeModelEdits.cpp
+  src/PrimeModelMaterials.cpp
   src/PrimePakCook.cpp
   src/ResourceExport.cpp
   src/Adapters.cpp
@@ -97,6 +101,10 @@ if(PROJECT_IS_TOP_LEVEL)
   if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME prime-project COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/PrimeProject.py" $<TARGET_FILE:retro-chirp>)
+    add_test(NAME prime-armature COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/PrimeArmature.py" $<TARGET_FILE:retro-chirp>)
+    add_test(NAME prime-model-companions COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/PrimeModelCompanions.py")
+    add_test(NAME prime-canonical-model COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/PrimeCanonicalModel.py" $<TARGET_FILE:retro-chirp>)
+    add_test(NAME prime-cmdl-skin COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/PrimeCmdl.py" $<TARGET_FILE:retro-chirp>)
     add_executable(retro-model-uncooker-test tests/ModelUncooker.cpp)
     target_link_libraries(retro-model-uncooker-test PRIVATE chirp::retro)
     add_test(NAME retro-model-uncooker COMMAND retro-model-uncooker-test

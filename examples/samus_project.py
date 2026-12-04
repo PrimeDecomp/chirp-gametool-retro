@@ -2,6 +2,7 @@
 import argparse
 import itertools
 import json
+import math
 import re
 import struct
 import subprocess
@@ -54,40 +55,31 @@ def model(b):
     return (sections, tex, materials)
 
 
-def skeleton_data(blob):
-    r = Reader(blob)
-    bones = {}
-    for _ in range(r.word()):
-        bone, parent = r.read('II')
-        position = r.read('fff')
-        r.words()  # Linked bone IDs
-        bones[bone] = (parent, position)
-    r.words()  # Native build order
-    names = {}
-    for _ in range(r.word()):
-        end = blob.index(0, r.n)
-        name = blob[r.n:end].decode('ascii')
-        r.n = end + 1
-        names[r.word()] = name
-    sorted_bones = sorted(bones)
-    index = {b: i for i, b in enumerate(sorted_bones)}
-    rows = []
-    matrices = []
-    for b in sorted_bones:
-        parent, position = bones[b]
-        parentpos = bones[parent][1] if parent in index else (0.0, 0.0, 0.0)
-        children = [index[k] for k in sorted_bones if bones[k][0] == b]
-        rows.append([quote(names.get(b, f'Bone_{b}')), index.get(parent, 65535), children, 0, [a - c for a, c in zip(position, parentpos)], (0, 0, 0, 1), (1, 1, 1)])
-        x, y, z = position
-        matrices.append((1, 0, 0, -x, 0, 1, 0, -y, 0, 0, 1, -z))
-    return (section('joints', rows), matrices, index)
+def rig_sections(armature_path, skin_path):
+    # Use the same authoring joints, sibling traversal and bind matrices as the standalone rig.
+    text = project_path(armature_path).read_text()
+    joints, skin = text[text.index('%joints%'):].split('%skin%', 1)
+    skin = re.sub(r'#[^\n]*', '', skin)
+    matrices = re.fullmatch(r'\s*count 1\s*%\{\s*\(\s*\)\s*,(.*)\}\%\s*', skin, re.DOTALL)
+    if not matrices:
+        raise ValueError(f'Unexpected armature bind matrices in {armature_path}')
+    with tempfile.TemporaryDirectory() as temp:
+        cooked = Path(temp) / 'weights.CSKR'
+        subprocess.run([args.tool, 'cook', project_path(skin_path), cooked, '--project-root', root], check=True)
+        skin = Reader(cooked.read_bytes())
+    weights = []
+    for _ in range(skin.word()):
+        # Joint zero is CSegId::Root() (3). Interior holes have their own joint rows.
+        influences = [(bone - 3, weight) for bone, weight in (skin.read('If') for _ in range(skin.word()))]
+        weights.extend([[influences]] * skin.word())
+    return joints, matrices.group(1).strip(), weights
 
 
 def format_value(v):
     if isinstance(v, (list, tuple)):
         return '(' + ', '.join(map(format_value, v)) + ')'
     if isinstance(v, float):
-        return format(v, '.9g')
+        return '-0.0' if v == 0.0 and math.copysign(1.0, v) < 0.0 else format(v, '.9g')
     return str(v)
 
 
@@ -148,14 +140,10 @@ def generate_models():
     models = {}
     for character, document, skin_path, skeleton in re.findall(model_re, charset):
         cooked_path = document.removesuffix('.chirm')
-        skin_path = skin_path.removesuffix('.chirm')
-        joints, inverse_bind, index = skeleton_data(native('CINF', crc(skeleton.removesuffix('.chirm'))))
-        sections, tex, materials = model(native('CMDL', crc(cooked_path)))
-        skin = Reader(native('CSKR', crc(skin_path)))
-        weights = []
-        for _ in range(skin.word()):
-            influences = [(index[b], w) for b, w in (skin.read('If') for i in range(skin.word()))]
-            weights.extend([[influences]] * skin.word())
+        joints, inverse_bind, weights = rig_sections(skeleton, skin_path)
+        payload = native('CMDL', crc(cooked_path))
+        sections, tex, materials = model(payload)
+        flags, = struct.unpack_from('>I', payload, 8)
         n = len(weights)
         assert len(sections[1]) == n * 12 + 31 & ~31
         position = list(struct.iter_unpack('>fff', sections[1][:12 * n]))
@@ -183,7 +171,7 @@ def generate_models():
                 corners = [r.read(corner_format) for _ in range(count)]
                 used.update((c[0] for c in corners))
                 uv_indices = [j for j, (at, ty) in enumerate(layout) if at.startswith('TexCoord')]
-                if corners:
+                if corners and uv_indices:
                     highest = max(highest, max((c[j] for c in corners for j in uv_indices)))
                 order = op & 0xf8
                 if order == 0x90:
@@ -194,7 +182,7 @@ def generate_models():
                     draws = [(corners[0], corners[i - 1], corners[i]) for i in range(2, count)]
                 else:
                     raise ValueError((op, count, character))
-                draws = [t for t in draws if len({v[0] for v in t}) == 3]
+                # Repeated corners contribute a zero-area face to the surface average.
                 triangle_count += len(draws)
                 if draws:
                     primitives.append(list(itertools.chain.from_iterable(draws)))
@@ -203,14 +191,21 @@ def generate_models():
             meshes.append([quote(f'Surface_{idx}'), quote(str(material)), *bounds, layout, primitives])
         last_uv = max((int(k.removeprefix('TexCoord')) for material_data in materials for k, _ in descriptors(material_data['attribute_flags']) if k.startswith('TexCoord')))
         assert highest < len(uvs)
+        # Samus stores one position-sized array per UV channel, including unused
+        # slots. A CMDL section length also includes its final alignment bytes.
+        uv_count = n * (last_uv + 1)
+        uv_bytes = uv_count * 8
+        if (highest < uv_count and len(sections[4]) == ((uv_bytes + 31) & ~31)
+                and not any(sections[4][uv_bytes:])):
+            del uvs[uv_count:]
         rows = [['Position', *components('Position'), 0, position], ['Normal', *components('Normal'), 0, normals], ['Color0', *components('Color0'), 0, colors]]
         for i in range(last_uv + 1):
-            rows.append([f'TexCoord{i}', *components('TexCoord0'), 0, uvs[:highest + 1]])
+            rows.append([f'TexCoord{i}', *components('TexCoord0'), 0, uvs])
         folder = document.removesuffix('.chirm') + '.materials'
         sets = folder + '/Default.chirm'
         if not project_path(sets).is_file():
             raise FileNotFoundError(sets)
-        value = userdata('chirp_model', materialSets=[quote(sets)]) + section('vertex_attributes', rows) + section('meshes', meshes) + joints + '%skin%\ncount 1\n%{\n' + format_value(weights) + ',\n' + format_value(inverse_bind) + '\n}%\n'
+        value = userdata('chirp_model', materialSets=[quote(sets)], modelFlags=flags) + section('vertex_attributes', rows) + section('meshes', meshes) + joints + '%skin%\ncount 1\n%{\n' + format_value(weights) + ',\n' + inverse_bind + '\n}%\n'
         save(document, value)
         models[character] = [document, n, len(meshes), triangle_count, len(materials), len(tex)]
         print(character, models[character], flush=True)

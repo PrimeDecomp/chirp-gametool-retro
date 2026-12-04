@@ -7,6 +7,9 @@ import bpy
 from . import _retro
 from .animation import animation_node
 
+integer_constants = {"CMDL.Skinned": 1, "CMDL.FixedPointNormals": 2, "CMDL.PackedUVs": 4}
+
+
 base = None
 
 

@@ -24,7 +24,9 @@ Fields ReadFields(const Document& doc, std::initializer_list< std::string_view >
     const bool displayName = doc.mTypeName == "retro_material" && field.mName == "name";
     if (displayName)
       Require(!AsString(field.mValue).empty(), "empty material name");
-    Require((displayName || std::find(names.begin(), names.end(), field.mName) != names.end()) &&
+    const bool primeOptions = doc.mTypeName == "retro_material" && field.mName == "primeOptions";
+    Require((displayName || primeOptions ||
+             std::find(names.begin(), names.end(), field.mName) != names.end()) &&
                 fields.emplace(field.mName, &field.mValue).second,
             "unexpected or duplicate material field");
   }
@@ -183,7 +185,7 @@ SMaterialBinding ReadBindingFields(const Fields& fields, SAssetPools& pools) {
 }
 
 std::shared_ptr< const SMaterialBinding > ReadBinding(const Document& input, const fs::path& root,
-                                                      SAssetPools& pools) {
+                                                      SAssetPools& pools, bool loadImages = true) {
   auto doc = UpgradeBinding(input);
   Require(doc.mTypeName == "retro_material", "material set must reference retro_material files");
   auto fields = ReadFields(doc, {"TEV", "textures", "VAT", "TCG", "uvSlots"});
@@ -206,14 +208,15 @@ std::shared_ptr< const SMaterialBinding > ReadBinding(const Document& input, con
   const auto setupKey = Render(identity);
   auto result = ReadBindingFields(fields, pools);
   result.setup = pools.tevSetups.Intern(setupKey, STevSetup{std::move(row)});
-  for (const auto& ref : result.textures) {
-    auto path = ResolveProjectPath(root, *ref);
-    auto texture = ReadProjectDocument(path, root);
-    if (texture.mTypeName == "retro_texture")
-      LoadRetroTexture(path, root, pools);
-    else
-      LoadTextureComponent(*ref, root);
-  }
+  if (loadImages)
+    for (const auto& ref : result.textures) {
+      auto path = ResolveProjectPath(root, *ref);
+      auto texture = ReadProjectDocument(path, root);
+      if (texture.mTypeName == "retro_texture")
+        LoadRetroTexture(path, root, pools);
+      else
+        LoadTextureComponent(*ref, root);
+    }
   for (const auto& item : AsTuple(result.setup->material.mFields.at(1))) {
     const auto& order = AsTuple(AsTuple(item).at(2));
     auto coord = Enum(order.at(0), "TexCoordId"), map = Enum(order.at(1), "TexMapId");
@@ -392,6 +395,11 @@ void UnpackModelMaterialSets(Document& document) {
       std::erase_if(document.mSections,
                     [](const Section& item) { return item.mName == "userdata"; });
   }
+}
+
+std::shared_ptr< const SMaterialBinding >
+ReadPrimeMaterialBinding(const Document& doc, const fs::path& root, SAssetPools& pools) {
+  return ReadBinding(doc, root, pools, false);
 }
 
 MaterialSet LoadMaterialSet(const fs::path& path, const fs::path& projectRoot, SAssetPools& pools,

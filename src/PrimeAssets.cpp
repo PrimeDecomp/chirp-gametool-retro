@@ -1,3 +1,5 @@
+#include "PrimeArmature.hpp"
+#include "PrimeCmdl.hpp"
 #include "PrimeProject.hpp"
 #include "libchirp/ChirpBinarySectionManager.hpp"
 
@@ -45,6 +47,7 @@ public:
           std::function< void(const Value&) > visit = {})
   : m_output(&out), m_little(little), m_interchange(interchange), m_visit(std::move(visit)) {}
   PartCallback part;
+  size_t nativeSize = 0;
   std::span< const u8 > InputTail() const { return m_input.subspan(m_offset); }
   void Complete(std::string_view kind, std::span< const u8 > start, Value& value) {
     if (part && !kind.empty())
@@ -206,7 +209,7 @@ public:
             {kind == 1 ? "assetID" : "resourceIdentity", std::move(value), {}});
       }
     } else if (present) {
-      auto& v = section.mProperties[1].mValue;
+      auto& v = section.mProperties.front().mValue;
       if (auto* text = std::get_if< std::string >(&v.mData)) {
         PrimeAssetId(*text);
         if (m_interchange) {
@@ -224,24 +227,16 @@ public:
     } else if (m_interchange)
       Word(1, 0);
   }
-  void Padding(Value& v) {
+  void FinishPayload() {
     if (m_interchange) {
-      Number(v, 1);
-      Require(AsInteger(v) == 1 || AsInteger(v) == 32, "invalid alignment");
-      return;
-    }
-    if (Reading()) {
-      auto n = Remaining();
+      // Legacy section revisions carry a trailing alignment byte.
+      const auto value = Word(1, 1);
+      Require(value == 1 || value == 32, "invalid legacy alignment");
+    } else if (Reading()) {
+      nativeSize = m_offset;
+      const auto n = Remaining();
       Require(!n || (n < 32 && m_input.size() % 32 == 0), "unexpected trailing native data");
-      for (size_t i = 0; i < n; ++i)
-        Require(Word(1) == 255, "invalid native padding");
-      v = MakeValue(n ? 32 : 1);
-    } else {
-      auto align = AsInteger(v);
-      Require(align == 1 || align == 32, "invalid native alignment");
-      if (align == 32)
-        while (m_output->size() % 32)
-          Word(1, 255);
+      m_offset += n;
     }
   }
 };
@@ -529,11 +524,14 @@ void Bone(CFields& io, Value& v) {
   b.Array("linkedBones", [&](Value& n) { io.Number(n); });
   b.End();
 }
-void VertexGroup(CFields& io, Value& v) {
+void VertexGroup(CFields& io, Value& v, bool named) {
   CRecord g(io, v);
   g.Array("weights", [&](Value& x) {
     CRecord w(io, x);
-    w.Number("bone");
+    if (named)
+      w.String("bone");
+    else
+      w.Number("bone");
     w.Real("weight");
     w.End();
   });
@@ -609,7 +607,7 @@ void Events(CFields& io, Value& v) {
     });
   events.End();
 }
-void Transfer(CFields& io, Document& doc, Asset kind) {
+void Transfer(CFields& io, Document& doc, Asset kind, bool namedSkin = false) {
   auto [_, code, type, name] = FormatOf(kind);
   bool ancs = kind == Asset::Ancs;
   bool extraSection = kind != Asset::Events && kind != Asset::Group;
@@ -620,7 +618,6 @@ void Transfer(CFields& io, Document& doc, Asset kind) {
     doc.mTypeName = type;
     auto& sec = doc.mSections.emplace_back();
     sec.mName = name;
-    sec.mProperties.push_back({"nativeAlignment", Value{}, {}});
     if (extraSection)
       doc.mSections.emplace_back().mName = extra;
   }
@@ -628,15 +625,30 @@ void Transfer(CFields& io, Document& doc, Asset kind) {
               doc.mSections.size() == (extraSection ? 2 : 1),
           "invalid standalone Prime document");
   auto& sec = doc.mSections[0];
-  Require(sec.mName == name && !sec.mProperties.empty() && sec.mProperties.size() <= 2 &&
-              sec.mProperties[0].mName == "nativeAlignment",
-          "invalid Prime section");
-  bool hasIdentity = sec.mProperties.size() == 2;
-  if (hasIdentity)
-    Require(sec.mProperties.back().mName == "resourceIdentity" ||
-                sec.mProperties.back().mName == "assetID",
+  Value armature;
+  if (namedSkin && !io.Reading()) {
+    auto prop = std::ranges::find(sec.mProperties, "armature", &Document::PropertyStatement::mName);
+    Require(prop != sec.mProperties.end(), "missing CSKR armature");
+    armature = prop->mValue;
+    sec.mProperties.erase(prop);
+  }
+  std::erase_if(sec.mProperties, [](const auto& p) { return p.mName == "nativeAlignment"; });
+  Require(sec.mName == name && sec.mProperties.size() <= 1, "invalid Prime section");
+  if (!sec.mProperties.empty())
+    Require(sec.mProperties.front().mName == "resourceIdentity" ||
+                sec.mProperties.front().mName == "assetID",
             "invalid identity field");
-  io.Identity(sec, hasIdentity);
+  io.Identity(sec, !sec.mProperties.empty());
+  if (namedSkin) {
+    Require(io.Reading() || std::holds_alternative< std::nullptr_t >(armature.mData) ||
+                std::holds_alternative< std::string >(armature.mData),
+            "invalid CSKR armature reference");
+    const auto linked = io.Word(1, std::holds_alternative< std::string >(armature.mData));
+    Require(linked <= 1, "invalid CSKR armature discriminator");
+    if (linked)
+      io.String(armature);
+    sec.mProperties.push_back({"armature", armature, {}});
+  }
   if (ancs)
     Require(io.Word(2, 1) == 1, "unsupported ANCS version");
   auto charStart = io.InputTail();
@@ -659,7 +671,7 @@ void Transfer(CFields& io, Document& doc, Asset kind) {
     else if (kind == Asset::Skeleton)
       Bone(io, row[0]);
     else if (kind == Asset::Skin)
-      VertexGroup(io, row[0]);
+      VertexGroup(io, row[0], namedSkin);
     else {
       Value typeField;
       if (!io.Reading())
@@ -706,7 +718,7 @@ void Transfer(CFields& io, Document& doc, Asset kind) {
     Require(s.mCounts.empty() ||
                 (s.mCounts.size() == 1 && s.mCounts[0].mValue == s64(s.mRows.size())),
             "invalid row count");
-  io.Padding(sec.mProperties[0].mValue);
+  io.FinishPayload();
   if (io.Reading())
     Require(io.Remaining() == 0, "unexpected trailing data");
 }
@@ -801,19 +813,17 @@ void SetRefsTransfer(CFields& io, Document& doc) {
     if (io.Reading()) {
       s.mName = name;
       AddRow(s, {Value()});
-      if (!i)
-        s.mProperties.push_back({"nativeAlignment", Value(), {}});
     }
     Require(s.mName == name && s.mRows.size() == 1 && s.mRows[0].mFields.size() == 1,
             "invalid ANCS set");
     if (!i) {
-      Require(!s.mProperties.empty() && s.mProperties[0].mName == "nativeAlignment" &&
-                  s.mProperties.size() <= 2 &&
-                  (s.mProperties.size() == 1 || s.mProperties[1].mName == "resourceIdentity" ||
-                   s.mProperties[1].mName == "assetID"),
+      std::erase_if(s.mProperties, [](const auto& p) { return p.mName == "nativeAlignment"; });
+      Require(s.mProperties.empty() || (s.mProperties.size() == 1 &&
+                                        (s.mProperties.front().mName == "resourceIdentity" ||
+                                         s.mProperties.front().mName == "assetID")),
               "invalid ANCS properties");
-      io.Identity(s, s.mProperties.size() == 2);
-      io.Padding(s.mProperties[0].mValue);
+      io.Identity(s, !s.mProperties.empty());
+      io.FinishPayload();
     } else
       Require(s.mProperties.empty(), "invalid animation set properties");
     auto& v = s.mRows[0].mFields[0];
@@ -836,7 +846,9 @@ public:
   s64 SeekToChunk(binary::SectionReader&, u8, u32) override { return -1; }
   bool Import(binary::SectionReader& in) override {
     constexpr unsigned latest =
-        Kind == Asset::Ancs ? 3 : (Kind == Asset::Group || Kind == Asset::Events ? 2 : 1);
+        Kind == Asset::Ancs
+            ? 3
+            : (Kind == Asset::Group || Kind == Asset::Events || Kind == Asset::Skin ? 2 : 1);
     if (m_versionMajor || !m_versionMinor || m_versionMinor > latest || m_size < 16 ||
         m_elementCount != 1)
       return false;
@@ -849,25 +861,29 @@ public:
     else if (Kind == Asset::Ancs && m_versionMinor == 2)
       SetRefsTransfer(io, document);
     else
-      Transfer(io, document, Kind);
+      Transfer(io, document, Kind, Kind == Asset::Skin && m_versionMinor == 2);
     Require(!io.Remaining(), "unexpected trailing section data");
     return true;
   }
   bool Export(binary::SectionWriter& out) override {
     std::vector< u8 > bytes;
     CFields io(bytes, out.endian() == athena::Endian::Little, true);
+    bool namedSkin = Kind == Asset::Skin &&
+                     std::ranges::any_of(document.mSections.at(0).mProperties,
+                                         [](const auto& p) { return p.mName == "armature"; });
     bool refs = Kind == Asset::Ancs && HasSetRefs(document);
     if constexpr (Kind == Asset::Part)
       PartTransfer(io, document);
     else if (refs)
       SetRefsTransfer(io, document);
     else
-      Transfer(io, document, Kind);
+      Transfer(io, document, Kind, namedSkin);
     Require(bytes.size() <= UINT32_MAX - 16, "Prime section too large");
     out.writeFourCC(FormatOf(Kind).code);
     out.writeUint16(0);
-    out.writeUint16(Kind == Asset::Ancs ? (refs ? 2 : 3)
-                                        : (Kind == Asset::Group || Kind == Asset::Events ? 2 : 1));
+    out.writeUint16(Kind == Asset::Ancs
+                        ? (refs ? 2 : 3)
+                        : (Kind == Asset::Group || Kind == Asset::Events || namedSkin ? 2 : 1));
     out.writeUint32(bytes.size() + 16);
     out.writeUint32(1);
     out.writeUBytes(bytes.data(), bytes.size());
@@ -927,6 +943,19 @@ bool EmptyAncsComponent(std::string_view kind, const Value& v) {
   return true;
 }
 
+void TrimPrimeStoragePadding(const SObjectTag& tag, std::vector< u8 >& bytes) {
+  if (bytes.empty() || bytes.size() % 32 ||
+      (tag.type != "CINF" && tag.type != "CSKR" && tag.type != "EVNT" && tag.type != "DGRP" &&
+       tag.type != "ANCS"))
+    return;
+  auto type = "retro_" + tag.type.toString();
+  std::ranges::transform(type, type.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+  CFields in(bytes, false, false,
+             [](const SObjectTag& t) { return DescribePrimeReference(t, nullptr); });
+  Document doc;
+  Transfer(in, doc, GetKind(type));
+  bytes.resize(in.nativeSize);
+}
 bool EmptyPrimeResource(const SObjectTag& tag, std::span< const u8 > bytes) {
   if (bytes.empty())
     return true;
@@ -972,14 +1001,19 @@ bool EmptyPrimeResource(const SObjectTag& tag, std::span< const u8 > bytes) {
   return true;
 }
 bool IsPrimeDocument(std::string_view type) {
-  return std::ranges::any_of(formats, [&](const auto& f) { return f.type == type; });
+  return type == "retro_cmdl" ||
+         std::ranges::any_of(formats, [&](const auto& f) { return f.type == type; });
 }
 Document ReadPrimeAsset(std::string_view type, std::span< const u8 > bytes,
                         const RefResolver& resolve, const PartCallback& part) {
+  if (type == "retro_cmdl")
+    return ReadPrimeCmdl(bytes, resolve);
   return DecodeNative(bytes, resolve, GetKind(type), part);
 }
 std::vector< u8 > CookPrimeAsset(const Document& doc,
                                  const std::function< void(const Value&) >& visit) {
+  if (doc.mTypeName == "retro_cmdl")
+    return CookPrimeCmdl(doc, visit);
   if (doc.mTypeName == "retro_dgrp") {
     auto typed = doc;
     ConvertMixedLinks(typed, false);
@@ -989,6 +1023,7 @@ std::vector< u8 > CookPrimeAsset(const Document& doc,
 }
 void RegisterPrimeSections() {
   static const bool registered = []() {
+    RegisterPrimeCmdlSection();
     Register< Asset::Ancs >();
     Register< Asset::Group >();
     Register< Asset::Skeleton >();
@@ -1000,6 +1035,8 @@ void RegisterPrimeSections() {
   (void)registered;
 }
 binary::ChirpBinary EncodePrime(const Document& doc) {
+  if (doc.mTypeName == "retro_cmdl")
+    return EncodePrimeCmdl(doc);
   binary::ChirpBinary file;
   file.SetVersion(0, 1);
   auto add = [&]< Asset Kind >() {
@@ -1030,7 +1067,9 @@ binary::ChirpBinary EncodePrime(const Document& doc) {
   }
   return file;
 }
-Document DecodePrime(binary::ChirpBinary& file, const fs::path&, std::string_view type) {
+Document DecodePrime(binary::ChirpBinary& file, const fs::path& root, std::string_view type) {
+  if (type == "retro_cmdl")
+    return DecodePrimeCmdl(file, root, type);
   auto read = [&]< Asset Kind >() {
     auto* section = file.FindSection< CPrimeSection< Kind > >(FormatOf(Kind).code);
     Require(section != nullptr, "missing Prime section");
@@ -1045,9 +1084,14 @@ Document DecodePrime(binary::ChirpBinary& file, const fs::path&, std::string_vie
   case Asset::Group:
     return read.operator()< Asset::Group >();
   case Asset::Skeleton:
-    return read.operator()< Asset::Skeleton >();
-  case Asset::Skin:
-    return read.operator()< Asset::Skin >();
+    return PrimeArmature(read.operator()< Asset::Skeleton >());
+  case Asset::Skin: {
+    auto doc = read.operator()< Asset::Skin >();
+    if (std::ranges::none_of(doc.mSections[0].mProperties,
+                             [](const auto& p) { return p.mName == "armature"; }))
+      NameSkinBones(doc, nullptr, {});
+    return doc;
+  }
   case Asset::Part:
     return read.operator()< Asset::Part >();
   case Asset::Events:

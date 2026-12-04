@@ -1,3 +1,4 @@
+#include "PrimeArmature.hpp"
 #include "PrimeProject.hpp"
 #include "retro/RetroTexture.hpp"
 #include <fstream>
@@ -20,6 +21,7 @@ void Align(std::ostream& out) {
 
 class CPakCook {
   const fs::path& m_root;
+  EPrimeCookTarget m_target;
   const std::optional< fs::path >& m_animations;
   std::map< std::string, SObjectTag > m_names;
   std::map< SObjectTag, std::vector< u8 > > m_payloads;
@@ -71,6 +73,12 @@ class CPakCook {
       bytes.assign(data.begin(), data.end());
     } else {
       auto child = ReadProjectDocument(path, m_root);
+      if (tag.type == "CMDL" && child.mTypeName == "chirp_model")
+        child = CompilePrimeModel(child, m_root, m_target);
+      if (tag.type == "CINF" && child.mTypeName == "chirp_armature")
+        child = PrimeSkeleton(child);
+      if (tag.type == "CSKR")
+        ResolveSkinBones(child, m_root);
       auto expected = "retro_" + tag.type.toString();
       for (char& c : expected)
         c = std::tolower(static_cast< unsigned char >(c));
@@ -85,8 +93,9 @@ class CPakCook {
   }
 
 public:
-  CPakCook(const fs::path& root, const std::optional< fs::path >& animations)
-  : m_root(root), m_animations(animations) {}
+  CPakCook(const fs::path& root, const std::optional< fs::path >& animations,
+           EPrimeCookTarget target)
+  : m_root(root), m_target(target), m_animations(animations) {}
   void Cook(const Document& pak, std::ostream& out) {
     Require(pak.mTypeName == "retro_pak" && pak.mUserData.empty() && pak.mIncludes.empty() &&
                 pak.mSections.size() == 1,
@@ -103,7 +112,7 @@ public:
             "invalid PAK name count");
     for (const auto& row : named.mRows) {
       auto& f = row.mFields;
-      Require(f.size() == 3 || f.size() == 5, "invalid PAK row");
+      Require(f.size() >= 3 && f.size() <= 5, "invalid PAK row");
       auto& name = AsString(f[0]);
       Require(!name.empty() && name.find('\0') == name.npos, "invalid PAK name");
       SObjectTag tag;
@@ -111,13 +120,12 @@ public:
         tag = ReadReference(f[2]);
         Collect(f[2]);
       } else {
-        Require(AsString(f[1]) == "group" && f.size() == 5, "invalid inline DGRP");
+        Require(AsString(f[1]) == "group" && f.size() >= 4, "invalid inline DGRP");
         tag = ReadReference(MakeTuple(std::string("DGRP"), f[2], std::string("$/group.chirm")));
         Document group;
         group.mTypeName = "retro_dgrp";
         auto& members = group.mSections.emplace_back();
         members.mName = "members";
-        members.mProperties.push_back({"nativeAlignment", f[4], {}});
         for (const auto& member : AsTuple(f[3])) {
           AddRow(members, {member});
           Collect(member);
@@ -155,9 +163,10 @@ public:
 };
 } // namespace
 void CookPrimePak(const Document& doc, const fs::path& root,
-                  const std::optional< fs::path >& animations, std::ostream& out) {
+                  const std::optional< fs::path >& animations, EPrimeCookTarget target,
+                  std::ostream& out) {
   auto typed = doc;
   ConvertMixedLinks(typed, false);
-  CPakCook(root, animations).Cook(typed, out);
+  CPakCook(root, animations, target).Cook(typed, out);
 }
 } // namespace retro
