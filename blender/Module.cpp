@@ -1,4 +1,5 @@
 #include <Python.h>
+#include <sstream>
 
 #include "MaterialSet.hpp"
 #include "RetroTexture.hpp"
@@ -28,12 +29,14 @@ PyObject* Samples(PyObject*, PyObject* args) {
         const auto& order = AsTuple(AsTuple(stage).at(2));
         auto coord = AsEnum< gx::TexCoordId >(order.at(0), "TexCoordId");
         auto map = AsEnum< gx::TexMapId >(order.at(1), "TexMapId");
-        if (unsigned(map) == 255 || unsigned(coord) == 255)
+        if (unsigned(map) == 255 || unsigned(coord) == 255) {
+          if (PyList_Append(samples.get(), Py_None) < 0)
+            return nullptr;
           continue;
+        }
         const auto& uv = binding->uvSlots.at(unsigned(coord));
         auto src = uv.source;
-        if (src < gx::TexGenSrc::Tex_0 || src > gx::TexGenSrc::Tex_7)
-          continue;
+
         PyRef animation;
         if (uv.animationIndex) {
           const auto& anim = binding->animations.at(*uv.animationIndex);
@@ -49,13 +52,20 @@ PyObject* Samples(PyObject*, PyObject* args) {
           if (!animation)
             return nullptr;
         }
-        PyRef sample(Py_BuildValue("(siO)", binding->textures.at(unsigned(map))->c_str(),
-                                   int(src) - int(gx::TexGenSrc::Tex_0),
+        PyRef sample(Py_BuildValue("(siO)", binding->textures.at(unsigned(map))->c_str(), int(src),
                                    animation ? animation.get() : Py_None));
         if (!sample || PyList_Append(samples.get(), sample.get()) < 0)
           return nullptr;
       }
-      if (PyList_Append(materials.get(), samples.get()) < 0)
+      Document shader;
+      shader.mTypeName = "chirp_material";
+      auto& section = shader.mSections.emplace_back();
+      section.mName = "materials";
+      section.mRows.push_back(binding->setup->material);
+      std::ostringstream text;
+      WriteDocument(text, shader);
+      PyRef material(Py_BuildValue("(sO)", text.str().c_str(), samples.get()));
+      if (!material || PyList_Append(materials.get(), material.get()) < 0)
         return nullptr;
     }
     return materials.release();

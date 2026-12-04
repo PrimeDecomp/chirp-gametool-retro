@@ -10,8 +10,8 @@ def register():
     if importer is None:
         raise RuntimeError("Enable CHIRM Model I/O before Retro CHIRM Materials")
     api = import_module(importer.__module__)
-    if not hasattr(api, "MaterialRenderer"):
-        raise RuntimeError("Retro CHIRM Materials requires CHIRM Model I/O 0.1.3 or newer")
+    if not hasattr(getattr(api, "MaterialRenderer", None), "gx_material"):
+        raise RuntimeError("Retro CHIRM Materials requires CHIRM Model I/O 0.2.0 or newer")
     api.register_provider("retro", provider)
     provider.base = api.model
 

@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import bpy
 
 from . import _retro
-from .animation import animate_uv
+from .animation import animate_uv, projected_uv
 
 base = None
 
@@ -102,7 +102,18 @@ class ModelMaterials:
             materials = self.sets[index]
             if not 0 <= slot < len(materials):
                 raise ValueError(f"Unbound Retro material slot {slot}")
-            for reference, channel, animation in materials[slot]:
+            setup, bindings = materials[slot]
+            for binding in bindings:
+                if binding is None:
+                    samples.append(None)
+                    continue
+                reference, source, animation = binding
+                if 4 <= source < 12:
+                    channel = f"TexCoord{source-4}"
+                elif source in (0,1):
+                    channel = ("Position","Normal")[source]
+                else:
+                    raise ValueError(f"Unsupported Retro texgen source {source}")
                 if reference not in self.images:
                     with TemporaryDirectory() as folder:
                         filename, wrap_s, wrap_t, mag = _retro.preview_image(reference, str(self.root), folder)
@@ -111,7 +122,11 @@ class ModelMaterials:
                             if min(image.size) == 0 or not image.has_data:
                                 raise ValueError(f"Could not decode {reference}")
                             image.name = Path(reference).stem
+                            image.colorspace_settings.name = "Non-Color"
+                            image.alpha_mode = "CHANNEL_PACKED"
                             image.pack()
+                            image.filepath_raw = "//" + image.name + Path(filename).suffix
+                            image.packed_files[0].filepath = image.filepath_raw
                         except Exception:
                             bpy.data.images.remove(image)
                             raise
@@ -121,12 +136,18 @@ class ModelMaterials:
                 if animation and animation[0] in (2, 3, 4, 5):
                     mode, params = animation
                     transform = partial(animate_uv, mode=mode, params=params)
-                samples.append(base.TextureStage(image, f"TexCoord{channel}", wrap_s, wrap_t, mag, transform))
-            used = {channel for _, channel, _ in materials[slot]}
+                elif animation and animation[0] in (0, 1, 6, 7):
+                    transform = partial(projected_uv, mode=animation[0], params=animation[1], source=source)
+                samples.append(base.TextureStage(image, channel, wrap_s, wrap_t, mag, transform))
+            used = {b[1]-4 for b in bindings if b and 4 <= b[1] < 12}
             if any(self.masks.get(slot, 0) & (1 << ch) and ch not in used for ch in range(8)):
                 raise ValueError(f"Material {slot} has no texture stage for its lightmap channel")
         name = Path(self.set_names[index]).stem if self.sets else "Retro"
-        return self.renderer.material(f"{name} material {slot}", samples)
+        label = f"{name} material {slot}"
+        if self.sets:
+            row = base.rows(base._chirp.parse(setup), "materials")[0]
+            return self.renderer.gx_material(label, row, samples)
+        return self.renderer.material(label, samples)
 
 def open(doc, root):
     return ModelMaterials(doc, root)
