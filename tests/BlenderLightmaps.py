@@ -1,0 +1,109 @@
+"""Run with headless Blender. Arguments are the two package directories and the native test outputs."""
+import shutil
+import struct
+import sys
+from pathlib import Path
+
+import bpy
+
+base_dir, retro_dir, project = map(Path, sys.argv[sys.argv.index("--") + 1:])
+sys.path[:0] = [str(base_dir), str(retro_dir)]
+import chirp_io
+import chirp_retro
+
+chirp_io.register()
+chirp_retro.register()
+model = chirp_io.model
+examples = Path(__file__).resolve().parents[1] / "examples/material-sets"
+shutil.copyfile(examples / "materials/SampleTexture.chirm", project / "Tev.chirm")
+(project / "Pages.chirm").write_text('retro_material_set\n@retro { materials = ("$/A.chirm", "$/B.chirm") }\n')
+
+def texture(name, left, right):
+    # Both pages have an unmistakable guard color where this surface must never sample.
+    colors = [left] * 4 + [right] * 4
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, 8, 4, 24, 32)
+    (project / (name + ".tga")).write_bytes(header + b"".join(bytes(reversed(c)) for c in colors) * 4)
+    (project / (name + ".chirm")).write_text(f'''chirp_texture
+%textures%
+count 1
+%{{ "{name}", 8, 4, 0, 1, RGBA8, IA8, Clamp, Clamp, Near, Near, Aniso_1,
+    false, false, 0.0, 0.0, 0.0, "$/{name}.tga" }}%
+''')
+
+texture("Left", (0, 255, 0), (255, 0, 255))
+texture("Right", (255, 0, 255), (0, 0, 255))
+texture("Diffuse", (255, 255, 255), (255, 255, 255))
+for slot, page in (("A", "Left"), ("B", "Right")):
+    (project / (slot + ".chirm")).write_text(f'''retro_material
+@retro {{
+    TEV = "$/Tev.chirm"
+    textures = ("$/{page}.chirm", "$/Diffuse.chirm")
+    VAT = ((Position, Index16, PositionXyz, Float, 0),
+           (TexCoord0, Index16, TexCoordSt, Float, 0),
+           (TexCoord1, Index16, TexCoordSt, Float, 0))
+    TCG = ()
+    uvSlots = ((Mtx_2_4, Tex_1, null), (Mtx_2_4, Tex_0, null))
+}}
+''')
+
+def render(project, name):
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    for mat in bpy.data.materials:
+        if mat.use_nodes and mat.node_tree.nodes.get("Principled BSDF"):
+            mat.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value = 0
+    scene.cycles.samples = 4
+    scene.cycles.use_denoising = False
+    scene.view_settings.view_transform = "Standard"
+    scene.render.film_transparent = True
+    camera = bpy.data.cameras.new("Camera")
+    camera.type = "ORTHO"
+    camera.ortho_scale = 1.04
+    scene.camera = bpy.data.objects.new("Camera", camera)
+    scene.collection.objects.link(scene.camera)
+    scene.camera.location = (0.5, 0.5, 2)
+    sun = bpy.data.lights.new("Sun", "SUN")
+    sun.energy = 3
+    scene.collection.objects.link(bpy.data.objects.new("Sun", sun))
+    scene.render.resolution_x = scene.render.resolution_y = 64
+    scene.render.resolution_percentage = 100
+    path = project / (name + ".png")
+    scene.render.filepath = str(path)
+    bpy.ops.render.render(write_still=True)
+    image = bpy.data.images.load(str(path), check_existing=False)
+    pixels = list(image.pixels)
+    for y in range(4, 60):
+        for x in range(4, 60):
+            red, green, blue, alpha = pixels[4*(y*64+x):4*(y*64+x+1)]
+            assert alpha > .99 and not (red > .35 and blue > .35 and green < .15), (name,x,y,red,green,blue)
+            if x > y + 2:
+                assert green > .4 and green > 3 * max(red, blue), (name,x,y,red,green,blue)
+            if y > x + 2:
+                assert blue > .4 and blue > 3 * max(red, green), (name,x,y,red,green,blue)
+    bpy.data.images.remove(image)
+
+for name in ("Model", "World"):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    collection = model.import_model(project / (name + ".chirm"))
+    mesh = collection.objects[0].data
+    assert len(mesh.vertices) == 4 and len(mesh.polygons) == 2
+    assert [p.material_index for p in mesh.polygons] == [0, 1]
+    assert [uv.uv.x for uv in mesh.uv_layers["TexCoord0"].data] == [.25]*3 + [.75]*3
+    assert all(node.image.packed_file for m in mesh.materials for node in m.node_tree.nodes if node.type == "TEX_IMAGE")
+    bpy.ops.wm.save_as_mainfile(filepath=str(project / (name + ".blend")))
+    bpy.ops.wm.open_mainfile(filepath=str(project / (name + ".blend")))
+    collection = bpy.data.collections[name]
+    render(project, name)
+    destination = project / (name + "-round.chirm")
+    model.export_model(destination, collection.objects, collection)
+    restored = model.import_model(destination)
+    mesh = restored.objects[0].data
+    assert [m["chirm_binding"] for m in mesh.materials] == ["0", "1"]
+    assert [uv.uv.x for uv in mesh.uv_layers["TexCoord0"].data] == [.25]*3 + [.75]*3
+    mesh.polygons[0].material_index = 1
+    mesh.uv_layers["TexCoord0"].data[0].uv = (.875,.625)
+    model.export_model(destination, restored.objects, restored)
+    edited = model.import_model(destination).objects[0].data
+    assert all(edited.materials[p.material_index]["chirm_binding"] == "1" for p in edited.polygons)
+    assert tuple(edited.uv_layers["TexCoord0"].data[0].uv) == (.875,.625)
+print("CMDL and MREA fixtures passed the lightmap render and CHIRM round trip")

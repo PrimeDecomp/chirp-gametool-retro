@@ -1,0 +1,11 @@
+schema_version = "1.0.0"
+id = "chirp_retro"
+version = "0.1.0"
+name = "Retro CHIRM Materials"
+tagline = "Restore Retro surface materials and lightmap bindings on CHIRM models"
+maintainer = "PrimeDecomp contributors"
+type = "add-on"
+blender_version_min = "4.2.0"
+license = ["SPDX:MIT"]
+[permissions]
+files = "Read and write CHIRM models and referenced textures"

@@ -111,6 +111,10 @@ const auto& model = std::any_cast<const Model&>(token.GetObj());
 
 For a prebuilt encounter/nod installation, point `CMAKE_PREFIX_PATH` at the extracted libnod release. CMake otherwise builds the pinned nod source using Rust. The test image in `tests/fixtures/Mounts.rvz` contains synthetic Prime, Echoes and Corruption PAKs.
 
-### Restoring model surfaces
+### Restoring model surfaces in Blender
 
 Game decoders register CMDL or world geometry with `CResourceDecoders::RegisterModel`. Supply the cooked surface order, material slot, lightmap channel mask and any packed UV array. Assign equal base material IDs only when the bindings across a material set agree apart from lightmap pages. Give independent world objects and local matrix palettes distinct draw spaces. The uncooker records each source surface and its original material in the model's `retro.surfaceRanges` userdata.
+
+Build the `retro-blender` target with `-DRETRO_BUILD_BLENDER=ON`. Install `blender/chirp_retro.zip` on the same platform, with CHIRM Model I/O enabled. Import the model CHIRM and select its project root. The preview uses the first material set, resolves the texture stages through libchirp-retro, and packs the images in the blend file. Polygon material assignments and per-corner UV edits survive export.
+
+To run the Blender render regression, set `CHIRP_BLENDER_PACKAGE_DIR` to the build directory containing CHIRP's `chirp_io` package and run CTest. The test checks skinned and world geometry after saving and reopening the blend file.

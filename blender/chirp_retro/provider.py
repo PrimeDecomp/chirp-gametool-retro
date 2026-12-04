@@ -1,0 +1,133 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import bpy
+
+from . import _retro
+
+base = None
+
+
+def surface_records(doc):
+    user = dict(base.rows(doc, "userdata"))
+    retro = dict(user.get("retro", []))
+    return {int(key): dict(fields) for key, fields in retro.get("surfaceRanges", [])}
+
+
+def accepts(doc):
+    return "materialSets" in doc["namespaces"].get("retro", {}) or bool(surface_records(doc))
+
+
+def index_records(doc):
+    records = surface_records(doc)
+    geometry = base.rows(doc, "meshes")
+    indexed = {}
+    for source, record in records.items():
+        mesh, first, count = (record[k] for k in ("mesh", "firstPrimitive", "primitiveCount"))
+        if not 0 <= mesh < len(geometry) or min(first, count) < 0 or first + count > len(geometry[mesh][5]):
+            raise ValueError(f"Invalid Retro primitive range for surface {source}")
+        for prim in range(first, first + count):
+            if (mesh, prim) in indexed:
+                raise ValueError("Overlapping Retro surface ranges")
+            indexed[mesh, prim] = (source, record)
+    if records and len(indexed) != sum(len(row[5]) for row in geometry):
+        raise ValueError("Incomplete Retro surface ranges")
+    return indexed
+
+
+class ModelMaterials:
+    def __init__(self, doc, root):
+        self.root = root
+        self.ranges = index_records(doc)
+        self.images = {}
+        self.masks = {}
+        paths = doc["namespaces"].get("retro", {}).get("materialSets", [])
+        self.samples = _retro.samples(paths[0], str(root)) if paths else None
+        for _, record in self.ranges.values():
+            slot = record["materialIndex"]
+            self.masks[slot] = self.masks.get(slot, 0) | record["lightmapChannels"]
+            if record["lightmapChannels"] and self.samples is None:
+                raise ValueError(f"Surface uses a lightmap but material set for slot {slot} is missing")
+
+    def binding(self, mesh, prim, default):
+        if self.ranges:
+            return str(self.ranges[mesh, prim][1]["materialIndex"])
+        return default
+
+    def material(self, binding):
+        slot = int(binding)
+        samples = []
+        if self.samples is not None:
+            if not 0 <= slot < len(self.samples):
+                raise ValueError(f"Unbound Retro material slot {slot}")
+            for reference, channel in self.samples[slot]:
+                if reference not in self.images:
+                    with TemporaryDirectory() as folder:
+                        filename, wrap_s, wrap_t, mag = _retro.preview_image(reference, str(self.root), folder)
+                        image = bpy.data.images.load(filename, check_existing=False)
+                        try:
+                            if min(image.size) == 0 or not image.has_data:
+                                raise ValueError(f"Could not decode {reference}")
+                            image.name = Path(reference).stem
+                            image.pack()
+                        except Exception:
+                            bpy.data.images.remove(image)
+                            raise
+                    self.images[reference] = (image, wrap_s, wrap_t, mag)
+                image, wrap_s, wrap_t, mag = self.images[reference]
+                samples.append((image, f"TexCoord{channel}", wrap_s, wrap_t, mag))
+            used = {channel for _, channel in self.samples[slot]}
+            if any(self.masks.get(slot, 0) & (1 << ch) and ch not in used for ch in range(8)):
+                raise ValueError(f"Material {slot} has no texture stage for its lightmap channel")
+        return base.texture_material(f"Retro material {slot}", samples)
+
+def open(doc, root):
+    return ModelMaterials(doc, root)
+
+
+def export_ranges(doc, primitives, updates):
+    by_primitive = index_records(doc)
+    if not by_primitive:
+        # Each authored mesh still has one material unless the user reassigned faces.
+        for mesh_index, mesh in enumerate(updates["meshes"]):
+            bindings = {slot for _, _, dst, _, slot in primitives if dst == mesh_index}
+            if len(bindings) > 1:
+                break
+        else:
+            return
+    masks = {}
+    for _, record in by_primitive.values():
+        masks.setdefault(record["materialIndex"], set()).add(record["lightmapChannels"])
+    groups = []
+    for src_mesh, src_prim, mesh, prim, binding in primitives:
+        if not isinstance(binding, str) or not binding.isdecimal():
+            raise ValueError("Assign an existing Retro material slot before export")
+        slot = int(binding)
+        old_id, old = by_primitive.get((src_mesh, src_prim), (None, {}))
+        if old.get("materialIndex") == slot:
+            mask = old["lightmapChannels"]
+        else:
+            choices = masks.get(slot, {0})
+            if len(choices) != 1:
+                raise ValueError(f"Ambiguous lightmap channel for material slot {slot}")
+            mask = next(iter(choices))
+        identity = (src_mesh, old_id, mesh, slot, mask)
+        if groups and groups[-1][0] == identity and groups[-1][1]["firstPrimitive"] + groups[-1][1]["primitiveCount"] == prim:
+            groups[-1][1]["primitiveCount"] += 1
+        else:
+            groups.append((identity, dict(mesh=mesh, firstPrimitive=prim, primitiveCount=1,
+                                          materialIndex=slot, lightmapChannels=mask)))
+    user = dict(base.rows(doc, "userdata"))
+    retro = dict(user.get("retro", []))
+    # Keep cooked surface IDs across connected components and multi-primitive surfaces.
+    next_id = max((source for source, _ in by_primitive.values()), default=-1) + 1
+    records = {}
+    for identity, record in groups:
+        source = identity[1]
+        if source is None or source in records:
+            source = next_id
+            next_id += 1
+        records[source] = list(record.items())
+    retro["surfaceRanges"] = [(str(i), r) for i, r in sorted(records.items())]
+    user["retro"] = list(retro.items())
+    updates["userdata"] = list(user.items())
