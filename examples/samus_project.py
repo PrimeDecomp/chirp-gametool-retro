@@ -5,8 +5,16 @@ import json
 import re
 import struct
 import subprocess
+import sys
+import tempfile
 import zlib
 from pathlib import Path
+
+
+# The packaged generator keeps this shared classifier next to the script.
+if not Path(__file__).with_name("material_names.py").is_file():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender/chirp_retro"))
+from material_names import describe_material, slot_names
 
 
 class Reader:
@@ -118,7 +126,10 @@ def project_path(path):
 def save(path, s):
     p = project_path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(s)
+    with tempfile.TemporaryDirectory(dir=p.parent) as tmp:
+        raw = Path(tmp) / "input.chirm"
+        raw.write_text(s)
+        subprocess.run([args.tool, "format", raw, p], check=True)
 
 
 def section(name, rows):
@@ -133,6 +144,22 @@ def path(t, i):
     return names.get(i, f'$/assets/{t}/{i:08X}') + '.chirm'
 
 
+def material_label(data, textures):
+    stages = []
+    bindings = []
+    for stage, (_, tex, coord) in zip(data['stages'], data['orders']):
+        stages.append((tuple(stage[0] >> sh & 31 for sh in (0, 5, 10, 15)), stage[2] & 15))
+        if tex == 255 or coord == 255:
+            bindings.append(None)
+            continue
+        gen = data['gen'][coord]
+        matrix = gen >> 9 & 31
+        animation = None if matrix == 30 else data['animations'][matrix // 3]
+        bindings.append((path('TXTR', textures[data['indices'][tex]]), gen >> 4 & 31, animation))
+    destination, source = data['blend']
+    return describe_material(stages, bindings, (1, source, destination))
+
+
 def material_setup(material_data):
 
     def combiner(c, flags):
@@ -145,7 +172,17 @@ def material_setup(material_data):
     light = [('ColorAlpha_0', 'Register', 'Register', 255 if material_data['channels'][0] & 1 else 0, 'Clamp', 'Spot', [(0, 0, 0, 255)] * 2, [(255,) * 4] * 2)]
     destination, source = material_data['blend']
     pixel = ('true', 'true', 'false', 'Back', ('Always', 0, 'And', 'Always', 0), ('Blend', source, destination, 'Clear'), ('None', 0, 1, 0, 1, (0, 0, 0, 255), 'false', 0, [0] * 10), ('true', 'LEqual', 'true', 'false'))
-    return 'chirp_material\n\n' + section('materials', [[quote('Material'), stages, [], [], [], light, [], pixel]])
+    # A TEV program may serve different textures or animated coordinates. Its own
+    # name describes just the combiner operations shared by those bindings.
+    effects = []
+    for color, _, _, _ in stages:
+        a, b, c, d, op = color[:5]
+        if op == 0 and (a, b, c, d) == (15, 10, 8, 15):
+            effects.append("Raster Modulate")
+        elif op == 0 and d == 0 and 8 in (a, b, c):
+            effects.append("Masked Add" if b in (6, 9) else "Texture Add")
+    program = " + ".join(effects) or f"{len(stages)} Stage Texture"
+    return program, 'chirp_material\n\n' + section('materials', [[quote(program), stages, [], [], [], light, [], pixel]])
 attrs = ['Position', 'Normal', 'Color0', 'Color1'] + [f'TexCoord{i}' for i in range(8)]
 
 
@@ -240,12 +277,13 @@ def generate_models():
             rows.append([f'TexCoord{i}', *components('TexCoord0'), 0, uvs[:highest + 1]])
         folder = document.removesuffix('.chirm') + '.materials'
         bindings = []
-        for idx, material_data in enumerate(materials):
-            shader = material_setup(material_data)
+        labels = slot_names(material_label(data, tex) for data in materials)
+        for idx, (material_data, label) in enumerate(zip(materials, labels)):
+            program, shader = material_setup(material_data)
             if shader not in setups:
-                setups[shader] = folder + f'/TEV{idx}.chirm'
+                setups[shader] = folder + f'/TEV {idx} {program}.chirm'
                 save(setups[shader], shader)
-            binding_path = folder + f'/Material{idx}.chirm'
+            binding_path = folder + f'/{label}.chirm'
             save(binding_path, material_binding(material_data, tex, setups[shader]))
             bindings.append(quote(binding_path))
         sets = folder + '/Default.chirm'

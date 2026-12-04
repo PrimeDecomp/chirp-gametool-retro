@@ -6,6 +6,7 @@ import bpy
 
 from . import _retro
 from .animation import animation_node
+from .material_names import describe_material, slot_names
 
 base = None
 
@@ -37,6 +38,21 @@ def index_records(doc):
     return indexed
 
 
+def named_material_set(path, root):
+    materials = []
+    labels = []
+    enum = base.gx_nodes.enum
+    for setup, bindings in _retro.samples(path, str(root)):
+        row = base.rows(base._chirp.parse(setup), "materials")[0]
+        stages = [(tuple(enum("TevColorArg", a) for a in color[:4]), enum("TevOp", color[4]))
+                  for color, _, _, _ in row[1]]
+        mode, src, dst, _ = row[7][5]
+        blend = (mode in (1, "Blend"), enum("BlendFactor", src), enum("BlendFactor", dst))
+        labels.append(describe_material(stages, bindings, blend))
+        materials.append((row, bindings))
+    return [(row, bindings, label) for (row, bindings), label in zip(materials, slot_names(labels))]
+
+
 class ModelMaterials:
     def __init__(self, doc, root):
         self.root = root
@@ -46,7 +62,7 @@ class ModelMaterials:
         self.masks = {}
         paths = doc["namespaces"].get("retro", {}).get("materialSets", [])
         self.set_names = list(paths)
-        self.sets = [_retro.samples(path, str(root)) for path in paths]
+        self.sets = [named_material_set(path, root) for path in paths]
         self.renderer = base.MaterialRenderer()
         for _, record in self.ranges.values():
             slot = record["materialIndex"]
@@ -102,7 +118,7 @@ class ModelMaterials:
             materials = self.sets[index]
             if not 0 <= slot < len(materials):
                 raise ValueError(f"Unbound Retro material slot {slot}")
-            setup, bindings = materials[slot]
+            row, bindings, label = materials[slot]
             for binding in bindings:
                 if binding is None:
                     samples.append(None)
@@ -140,12 +156,9 @@ class ModelMaterials:
             used = {b[1]-4 for b in bindings if b and 4 <= b[1] < 12}
             if any(self.masks.get(slot, 0) & (1 << ch) and ch not in used for ch in range(8)):
                 raise ValueError(f"Material {slot} has no texture stage for its lightmap channel")
-        name = Path(self.set_names[index]).stem if self.sets else "Retro"
-        label = f"{name} material {slot}"
-        if self.sets:
-            row = base.rows(base._chirp.parse(setup), "materials")[0]
             return self.renderer.gx_material(label, row, samples)
-        return self.renderer.material(label, samples)
+        return self.renderer.material(f"Retro material {slot}", samples)
+
 
 def open(doc, root):
     return ModelMaterials(doc, root)

@@ -1,4 +1,7 @@
+#include "DocumentFields.hpp"
 #include "Sections.hpp"
+#include <set>
+#include <sstream>
 
 #include <cmath>
 #include <format>
@@ -85,10 +88,30 @@ std::string FormatValue(const Value& value, unsigned depth) {
       value.mData);
 }
 
+void CollectFields(const Value& value, std::set< std::string_view >& fields) {
+  auto tuple = std::get_if< Tuple >(&value.mData);
+  if (!tuple)
+    return;
+  if (tuple->size() == 2) {
+    if (auto name = std::get_if< std::string >(&tuple->front().mData);
+        name && kFieldGuide.contains(*name))
+      fields.insert(*name);
+  }
+  for (const auto& item : *tuple)
+    CollectFields(item, fields);
+}
+
+std::string FieldComment(std::string_view name) {
+  auto it = kFieldGuide.find(name);
+  return it == kFieldGuide.end() ? "" : std::format("{}: {}", name, it->second);
+}
+
 void WriteNamespace(std::ostream& out, const Document::UserData& userData, unsigned depth) {
   auto indent = std::string(depth * 4, ' ');
   out << indent << '@' << userData.mNamespaceName << "\n" << indent << "{\n";
   for (auto& field : userData.mFields) {
+    if (auto guide = FieldComment(field.mName); !guide.empty())
+      out << indent << "    # " << guide << '\n';
     out << indent << "    " << field.mName << " = " << FormatValue(field.mValue, depth + 1) << '\n';
   }
   for (auto& child : userData.mChildren) {
@@ -101,6 +124,8 @@ void WriteNamespace(std::ostream& out, const Document::UserData& userData, unsig
 
 void WriteDocument(std::ostream& out, const Document& document) {
   out << document.mTypeName << "\n";
+  for (const auto& comment : document.mComments)
+    out << "#" << comment.mText << "\n";
   for (auto& include : document.mIncludes) {
     out << "@include(" << QuoteString(include.mPath) << ")\n";
   }
@@ -110,6 +135,31 @@ void WriteDocument(std::ostream& out, const Document& document) {
   }
   for (const auto& section : document.mSections) {
     out << "\n%" << section.mName << "%\n";
+    std::vector< std::string > comments;
+    if (auto guide = kRowGuide.find(section.mName); guide != kRowGuide.end())
+      comments.emplace_back(guide->second);
+    if (document.mTypeName.starts_with("retro_") || section.mName == "userdata") {
+      std::set< std::string_view > fields;
+      for (const auto& row : section.mRows)
+        for (const auto& value : row.mFields)
+          CollectFields(value, fields);
+      for (auto name : fields)
+        comments.push_back(FieldComment(name));
+    }
+    for (const auto& p : section.mProperties)
+      if (auto text = FieldComment(p.mName); !text.empty())
+        comments.push_back(text);
+    comments.push_back(FieldComment("count"));
+    std::set< std::string > emitted;
+    for (const auto& comment : comments) {
+      out << "# " << comment << "\n";
+      std::istringstream lines("# " + comment);
+      for (std::string line; std::getline(lines, line);)
+        emitted.insert(line.substr(1));
+    }
+    for (const auto& comment : section.mComments)
+      if (!emitted.contains(comment.mText))
+        out << "#" << comment.mText << "\n";
     for (auto& property : section.mProperties) {
       out << property.mName << " = " << FormatValue(property.mValue, 0) << "\n";
     }

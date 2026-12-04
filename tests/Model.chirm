@@ -10,14 +10,37 @@ chirp_model
 }
 
 %vertex_attributes%
+# Attribute semantic, component layout, storage type, fractional bits, ordered vertex values.
+# count: Number of following rows or entries.
 count 2
-%{ Position, PositionXyz, Float, 0, ((1, 2, 3), (4, 5, 6), (7, 8, 9)) }%
-%{ TexCoord0, TexCoordSt, Float, 0, ((0, 0), (0.5, 0.5), (1, 1)) }%
+
+%{
+    "Position",
+    "PositionXyz",
+    "Float",
+    0,
+    ((1, 2, 3), (4, 5, 6), (7, 8, 9))
+}%
+
+%{
+    "TexCoord0",
+    "TexCoordSt",
+    "Float",
+    0,
+    ((0, 0), (0.5, 0.5), (1, 1))
+}%
 
 %meshes%
+# Surface name, material slot, minimum and maximum XYZ bounds, vertex descriptors, primitive batches.
+# Each descriptor pairs an attribute with its index mode. Each triangle corner follows descriptor order.
+# count: Number of following rows or entries.
 count 1
+
 %{
-    "Triangle", "Surface", (1, 2, 3), (7, 8, 9),
-    ((Position, Index16), (TexCoord0, Index16)),
+    "Triangle",
+    "Surface",
+    (1, 2, 3),
+    (7, 8, 9),
+    (("Position", "Index16"), ("TexCoord0", "Index16")),
     (((0, 2), (1, 0), (2, 1)))
 }%

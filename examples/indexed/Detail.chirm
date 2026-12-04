@@ -1,8 +1,10 @@
 retro_texture
-
 # This texture uses the same palette document as Checker.
+
 @retro
 {
-    CTexture         = "$/textures/Detail.chirm"
+    # CTexture: CHIRM containing the texture image and sampling parameters.
+    CTexture = "$/textures/Detail.chirm"
+    # CGraphicsPalette: CHIRM containing palette entries for the indexed texture.
     CGraphicsPalette = "$/palettes/Shared.chirm"
 }

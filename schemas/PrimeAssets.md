@@ -28,7 +28,10 @@ document, a `retro_resource_paths` text index supplies its path. Rows contain Fo
 and CHIRM path. The PAK manifest's optional `resourcePaths` property points to this index.
 Single-asset projects use `$/resource_paths.chirm` if they need an index. Distinct IDs
 can resolve to the same editable payload.
-Heterogeneous PAK and DGRP lists retain the native FourCC alongside the reference.
+PAK and DGRP entries also use a single path or ID. The cooked filename extension identifies the
+native FourCC when possible. For a numeric ID or an ambiguous filename, the section's
+`referenceTypes` property lists (zero-based link ordinal, FourCC) pairs. Ordinals follow row
+order and include each member of inline groups. An inline group's own identity is not a link.
 The writer omits the document identity for a canonical path and writes an `assetID` property
 for an unmapped Prime document. Imported legacy three-field references remain readable.
 In nullable ANCS fields, null denotes 0xffffffff and integer zero denotes native zero.

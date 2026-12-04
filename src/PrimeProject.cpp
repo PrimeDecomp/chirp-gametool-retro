@@ -40,7 +40,11 @@ Value ChildPath(const SChildReference& ref) {
   if (auto canonical = std::get_if< std::string >(&ref.identity);
       canonical && *canonical + ".chirm" == ref.document)
     return MakeValue(ref.document);
-  return MakeValue(PrimeAssetId(ref.identity));
+  const auto id = PrimeAssetId(ref.identity);
+  if (!ref.document.starts_with("$/assets/") &&
+      PrimeAssetId(ref.document.substr(0, ref.document.size() - 6)) == id)
+    return MakeValue(ref.document);
+  return MakeValue(id);
 }
 SChildReference ParseChildPath(const Value& v, std::string_view type) {
   if (auto path = std::get_if< std::string >(&v.mData)) {
@@ -80,6 +84,122 @@ SChildReference ParseTypedReference(const Value& v) {
 SObjectTag ReadReference(const Value& v) {
   auto ref = ParseTypedReference(v);
   return {chirp::FourCC(AsString(AsTuple(v)[0]).c_str()), PrimeAssetId(ref.identity)};
+}
+
+namespace {
+std::string InferredType(const Value& link) {
+  const auto* path = std::get_if< std::string >(&link.mData);
+  if (!path || !path->ends_with(".chirm"))
+    return {};
+  const auto native = fs::path(*path).stem();
+  const auto ext = native.extension().string();
+  if (ext == ".acs")
+    return "ANCS";
+  if (ext == ".cin")
+    return "CINF";
+  if (ext == ".ani")
+    return "ANIM";
+  if (ext == ".rpff")
+    return "FONT";
+  if (ext == ".mwld")
+    return "MLVL";
+  if (ext.empty() && native.string().starts_with("DGRP_"))
+    return "DGRP";
+  if (ext.size() != 5)
+    return {};
+  auto type = ext.substr(1);
+  std::ranges::transform(type, type.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+  return type;
+}
+} // namespace
+
+// DGRP and PAK members can have different native FourCCs. Preserve the type only
+// where the reference itself cannot supply it (including unknown numeric IDs).
+void ConvertMixedLinks(Document& doc, bool compact) {
+  if (doc.mTypeName != "retro_pak" && doc.mTypeName != "retro_dgrp")
+    return;
+  Require(doc.mSections.size() == 1, "expected a single PAK or DGRP section");
+  auto& section = doc.mSections.front();
+  std::map< s64, std::string > hints;
+  Tuple outputHints;
+  auto property =
+      std::ranges::find(section.mProperties, "referenceTypes", &Document::PropertyStatement::mName);
+  if (property != section.mProperties.end()) {
+    for (const auto& item : AsTuple(property->mValue)) {
+      const auto& entry = AsTuple(item);
+      Require(entry.size() == 2 && AsString(entry[1]).size() == 4 &&
+                  hints.emplace(AsInteger(entry[0]), AsString(entry[1])).second,
+              "invalid reference type hint");
+    }
+    section.mProperties.erase(property);
+  }
+  s64 ordinal = 0;
+  auto convert = [&](Value& value) {
+    const bool typed = std::holds_alternative< Tuple >(value.mData);
+    std::string type;
+    Value link;
+    if (typed) {
+      type = AsString(AsTuple(value).at(0));
+      link = ChildPath(ParseTypedReference(value));
+    } else {
+      link = value;
+      type = InferredType(link);
+    }
+    if (auto it = hints.find(ordinal); it != hints.end()) {
+      Require(!typed || type == it->second, "conflicting resource type hint");
+      type = it->second;
+      hints.erase(it);
+    }
+    Require(type.size() == 4, "unknown resource type requires a referenceTypes entry");
+    if (compact) {
+      if (InferredType(link) != type)
+        outputHints.push_back(MakeTuple(ordinal, type));
+      value = std::move(link);
+    } else if (!typed) {
+      value = MakeTuple(type, link);
+    }
+    ++ordinal;
+  };
+  for (auto& row : section.mRows) {
+    auto& fields = row.mFields;
+    if (doc.mTypeName == "retro_dgrp")
+      convert(fields.at(0));
+    else if (AsString(fields.at(1)) == "reference")
+      convert(fields.at(2));
+    else {
+      Require(AsString(fields.at(1)) == "group", "invalid PAK row kind");
+      for (auto& member : std::get< Tuple >(fields.at(3).mData))
+        convert(member);
+    }
+  }
+  Require(hints.empty(), "unused resource type hint");
+  if (!outputHints.empty())
+    section.mProperties.push_back({"referenceTypes", MakeValue(std::move(outputHints)), {}});
+}
+
+void NormalizePartLinks(Value& value, unsigned depth) {
+  Require(depth < 256, "ANCS component nesting limit");
+  auto* tuple = std::get_if< Tuple >(&value.mData);
+  if (!tuple)
+    return;
+  if (tuple->size() == 3) {
+    auto type = std::get_if< std::string >(&(*tuple)[0].mData);
+    auto path = std::get_if< std::string >(&(*tuple)[2].mData);
+    if (type && type->size() == 4 && path && path->starts_with("$/") && path->ends_with(".chirm")) {
+      value = ChildPath(ParseChildPath(value, *type));
+      return;
+    }
+  }
+  if (tuple->size() == 2) {
+    auto path = std::get_if< std::string >(&(*tuple)[0].mData);
+    if (path && path->starts_with("$/") && path->ends_with(".chirm") &&
+        std::holds_alternative< s64 >((*tuple)[1].mData)) {
+      value = ChildPath(ParseChildPath(value, {}));
+      return;
+    }
+  }
+  for (auto& child : *tuple)
+    NormalizePartLinks(child, depth + 1);
 }
 
 std::string PartKind(const std::string& path) {
@@ -335,7 +455,11 @@ class CProject {
     Require(!fs::exists(path), "conflicting output path " + reference);
     std::ofstream out(path, std::ios::binary);
     out.exceptions(std::ios::badbit | std::ios::failbit);
-    if (doc)
+    if (doc && (doc->mTypeName == "retro_pak" || doc->mTypeName == "retro_dgrp")) {
+      auto text = *doc;
+      ConvertMixedLinks(text, true);
+      WriteDocument(out, text);
+    } else if (doc)
       WriteDocument(out, *doc);
     out.close();
   }

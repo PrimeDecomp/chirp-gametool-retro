@@ -23,6 +23,7 @@ using Tuple = Value::ChirpTextTuple;
 using Section = Document::Section;
 namespace fs = std::filesystem;
 
+void FormatChirm(const fs::path& path, std::ostream& output);
 fs::path ResolveProjectPath(const fs::path& root, const std::string& reference);
 
 struct SImageOutput {

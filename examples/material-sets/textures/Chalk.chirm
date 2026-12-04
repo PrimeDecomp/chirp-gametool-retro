@@ -1,12 +1,30 @@
 chirp_texture
 
 %textures%
+# Texture name, width, height, palette entry count, mip level count, image format, palette format,
+# S/T wrap modes, minification and magnification filters, anisotropy, bias clamp, edge LOD,
+# minimum and maximum LOD, LOD bias, then image paths in mip order.
+# count: Number of following rows or entries.
+# One 8x4 GX I8 tile. The TGA supplies the source texels.
 count 1
 
-# One 8x4 GX I8 tile. The TGA supplies the source texels.
 %{
-    "Chalk", 8, 4, 0, 1, I8, IA8,
-    Repeat, Repeat, Near, Near, Aniso_1,
-    false, false, 0.0, 0.0, 0.0,
+    "Chalk",
+    8,
+    4,
+    0,
+    1,
+    "I8",
+    "IA8",
+    "Repeat",
+    "Repeat",
+    "Near",
+    "Near",
+    "Aniso_1",
+    false,
+    false,
+    0.0,
+    0.0,
+    0.0,
     "$/textures/Chalk.tga"
 }%

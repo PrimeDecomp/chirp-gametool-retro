@@ -79,6 +79,9 @@ def test(tool, work):
     assert len(files) == 3 and any(p.name == "Idle.ani.chirm" for p in files)
     members = shared[0].read_text()
     assert members.count(path + ".chirm") == 1
+    assert '"ANIM", "' not in members and '"ANIM", 9' not in members
+    assert 'referenceTypes = ((1, "ANIM"), (2, "ANIM"))' in members
+    assert "# " in members
     animation_set = next(project.glob("components/ANCS/AnimationSet/*.chirm")).read_text()
     assert '"' + path + '.chirm"' in animation_set
     assert '"' + path + '"' not in animation_set and '"ANIM"' not in animation_set
@@ -99,6 +102,17 @@ def test(tool, work):
             run("produce", doc, binary, "--endian", endian)
             run("consume", binary, decoded, "--endian", endian)
             assert decoded.read_bytes() == doc.read_bytes()
+
+    # Older components repeat the type and cooked filename for a canonical link.
+    original = next(project.glob("components/ANCS/AnimationSet/*.chirm"))
+    legacy = work / "legacy.chirm"
+    legacy.write_text(original.read_text().replace('"' + path + '.chirm"',
+                      '("ANIM", "' + path + '", "' + path + '.chirm")'))
+    binary = work / "legacy.chirb"
+    decoded = work / "normalized.chirm"
+    run("produce", legacy, binary)
+    run("consume", binary, decoded)
+    assert decoded.read_bytes() == original.read_bytes()
 
     # Seek copies, aliases and cross-PAK copies of one complete ANCS have one set of children.
     duplicate = work / "World1.pak"

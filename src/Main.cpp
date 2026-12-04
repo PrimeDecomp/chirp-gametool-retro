@@ -18,7 +18,7 @@
 namespace {
 namespace fs = std::filesystem;
 
-enum class ECommand { Produce, Consume, Cook };
+enum class ECommand { Produce, Consume, Cook, Format };
 
 struct SOptions {
   ECommand command;
@@ -37,7 +37,7 @@ struct SOptions {
 SOptions ParseArguments(int argc, char** argv) {
   if (argc < 4) {
     throw std::invalid_argument(
-        "usage: retro-chirp produce|consume INPUT OUTPUT [--project-root "
+        "usage: retro-chirp format|produce|consume INPUT OUTPUT [--project-root "
         "DIR] [--endian big|little] [--format "
         "Model|Texture|Material|Armature|RetroTexture|RetroMaterial|RetroMaterialSet|RetroAncs|"
         "RetroCinf|RetroCskr|RetroDgrp|RetroEvnt|RetroAncsPart] "
@@ -50,7 +50,9 @@ SOptions ParseArguments(int argc, char** argv) {
 
   SOptions options;
   const std::string_view command = argv[1];
-  if (command == "produce") {
+  if (command == "format") {
+    options.command = ECommand::Format;
+  } else if (command == "produce") {
     options.command = ECommand::Produce;
   } else if (command == "consume") {
     options.command = ECommand::Consume;
@@ -205,7 +207,9 @@ void ConvertFile(const SOptions& options) {
     fs::create_hard_link(stagedPath, options.outputPath);
     return;
   }
-  if (options.command == ECommand::Produce) {
+  if (options.command == ECommand::Format) {
+    retro::FormatChirm(options.inputPath, output);
+  } else if (options.command == ECommand::Produce) {
     auto binary = retro::Consume(options.inputPath, options.projectRoot);
     athena::io::VectorWriter writer;
     if (!binary.Export(writer, binaryOptions) || writer.hasError()) {
@@ -233,12 +237,11 @@ void ConvertFile(const SOptions& options) {
           std::visit([](const auto& id) { return retro::MakeValue(id); }, *options.identity);
       if (retro::IsPrimeDocument(document.mTypeName)) {
         auto& props = document.mSections[0].mProperties;
-        auto existing = std::ranges::find(props, "resourceIdentity",
-                                          &retro::Document::PropertyStatement::mName);
-        if (existing == props.end())
-          props.push_back({"resourceIdentity", value, {}});
-        else
-          existing->mValue = value;
+        std::erase_if(props, [](const auto& field) {
+          return field.mName == "assetID" || field.mName == "resourceIdentity";
+        });
+        if (std::holds_alternative< u32 >(*options.identity))
+          props.push_back({"assetID", value, {}});
       } else if (document.mTypeName == "chirp_model") {
         auto* section = document.FindSection("userdata");
         retro::Tuple* members = nullptr;

@@ -17,6 +17,8 @@ using PartCallback = std::function< void(std::string_view, std::span< const u8 >
 bool EmptyAncsComponent(std::string_view, const Value&);
 bool EmptyPrimeResource(const SObjectTag&, std::span< const u8 >);
 bool IsPartReference(const Value&, std::string_view kind = {});
+void NormalizePartLinks(Value&, unsigned depth = 0);
+void ConvertMixedLinks(Document&, bool compact);
 void ExpandAncs(Document&, const fs::path&);
 std::vector< SObjectTag > PrimeModelTextures(std::span< const u8 >);
 std::optional< Document > ReadPrimeTexture(std::span< const u8 >, const fs::path&,

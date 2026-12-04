@@ -19,6 +19,9 @@ Configure with CMake 3.25 or later and a C++23 compiler. CMake fetches the pinne
 
 ## Command line
 
+`retro-chirp format INPUT.chirm OUTPUT.chirm` wraps nested tuples and adds field guides.
+It works on individual documents without resolving a project and preserves empty animation placeholders.
+
 ```sh
 cmake -S . -B build
 cmake --build build
@@ -120,6 +123,11 @@ const auto& model = std::any_cast<const Model&>(token.GetObj());
 `IObjectStore` provides lookup by tag or PAK name, with optional parameters. Tokens for the same tag share a reference. `GetObj()` on the token locks the decoded object until the token unlocks or is destroyed. `HasObject` checks for a reference or a buildable resource. `ObjectIsLive` checks whether its decoded object is resident.
 
 For a prebuilt encounter/nod installation, point `CMAKE_PREFIX_PATH` at the extracted libnod release. CMake otherwise builds the pinned nod source using Rust. The test image in `tests/fixtures/Mounts.rvz` contains synthetic Prime, Echoes and Corruption PAKs.
+
+The Blender extension and the Samus project generator name materials from the active GX texture
+stages, blend factors and UV animations. For example, a masked normal-driven environment sample
+is labeled Metallic, and a textured diffuse face is labeled Organic Face. Repeated names within
+a set carry their native slot index. Mesh bindings continue to use the original slot numbers.
 
 ### Restoring model surfaces in Blender
 

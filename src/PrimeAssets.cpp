@@ -145,11 +145,7 @@ public:
       String(path);
       auto ref = marker == 4 ? ParseChildPath(path, type)
                              : ParseChildPath(MakeTuple(type, identity, path), type);
-      if (marker != 4 && !std::holds_alternative< std::string >(ChildPath(ref).mData)) {
-        auto legacy = MakeTuple(ref.document, PrimeAssetId(ref.identity));
-        value = typed ? MakeTuple(type, legacy) : legacy;
-      } else
-        store(ref);
+      store(ref);
       return;
     }
     if (std::holds_alternative< std::nullptr_t >(value.mData)) {
@@ -168,20 +164,14 @@ public:
       Word(4, id);
       return;
     }
-    const auto& link = typed && AsTuple(value).size() == 2 ? AsTuple(value)[1] : value;
+    auto link = ChildPath(ref);
     if (std::holds_alternative< s64 >(link.mData)) {
       Word(1, 5);
       Word(4, id);
-      return;
-    }
-    auto path = MakeValue(ref.document);
-    if (std::holds_alternative< std::string >(link.mData))
+    } else {
       Word(1, 4);
-    else {
-      Word(1, 1);
-      Word(4, id);
+      String(link);
     }
-    String(path);
   }
   u32 Count(size_t count) {
     Require(count <= UINT32_MAX, "too many entries");
@@ -787,7 +777,11 @@ void PartTransfer(CFields& io, Document& doc) {
           "invalid component row");
   auto& f = sec.mRows.front().mFields;
   io.String(f[0]);
+  if (!io.Reading())
+    NormalizePartLinks(f[1]);
   PartValue(io, f[1]);
+  if (io.Reading())
+    NormalizePartLinks(f[1]);
 }
 bool HasSetRefs(const Document& doc) {
   return doc.mSections.size() == 2 && doc.mSections[0].mRows.size() == 1 &&
@@ -986,6 +980,11 @@ Document ReadPrimeAsset(std::string_view type, std::span< const u8 > bytes,
 }
 std::vector< u8 > CookPrimeAsset(const Document& doc,
                                  const std::function< void(const Value&) >& visit) {
+  if (doc.mTypeName == "retro_dgrp") {
+    auto typed = doc;
+    ConvertMixedLinks(typed, false);
+    return EncodeNative(typed, Asset::Group, visit);
+  }
   return EncodeNative(doc, GetKind(doc.mTypeName), visit);
 }
 void RegisterPrimeSections() {
@@ -1004,7 +1003,10 @@ binary::ChirpBinary EncodePrime(const Document& doc) {
   binary::ChirpBinary file;
   file.SetVersion(0, 1);
   auto add = [&]< Asset Kind >() {
-    file.CreateSection< CPrimeSection< Kind > >(FormatOf(Kind).code)->document = doc;
+    auto& stored = file.CreateSection< CPrimeSection< Kind > >(FormatOf(Kind).code)->document;
+    stored = doc;
+    if constexpr (Kind == Asset::Group)
+      ConvertMixedLinks(stored, false);
   };
   switch (GetKind(doc.mTypeName)) {
   case Asset::Ancs:
@@ -1032,7 +1034,10 @@ Document DecodePrime(binary::ChirpBinary& file, const fs::path&, std::string_vie
   auto read = [&]< Asset Kind >() {
     auto* section = file.FindSection< CPrimeSection< Kind > >(FormatOf(Kind).code);
     Require(section != nullptr, "missing Prime section");
-    return section->document;
+    auto text = section->document;
+    if constexpr (Kind == Asset::Group)
+      ConvertMixedLinks(text, true);
+    return text;
   };
   switch (GetKind(type)) {
   case Asset::Ancs:

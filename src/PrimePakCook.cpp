@@ -156,6 +156,8 @@ public:
 } // namespace
 void CookPrimePak(const Document& doc, const fs::path& root,
                   const std::optional< fs::path >& animations, std::ostream& out) {
-  CPakCook(root, animations).Cook(doc, out);
+  auto typed = doc;
+  ConvertMixedLinks(typed, false);
+  CPakCook(root, animations).Cook(typed, out);
 }
 } // namespace retro
