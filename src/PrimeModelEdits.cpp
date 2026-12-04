@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <set>
 #include <span>
 #include <tuple>
 
@@ -173,6 +174,7 @@ struct Geometry {
   bool fixedNormals;
   Attributes attributes;
   Tuple positions, normals;
+  std::vector< size_t > normalIndices;
   Bounds bounds;
   SharedArray colors{4, true}, uvs{2, false}, packed{2, true};
   Geometry(const Document& model, u32 flags, const std::vector< PrimeSlot >& slots)
@@ -188,13 +190,7 @@ struct Geometry {
           positions.push_back(XYZ(p));
         }
       if (attr == Attr::Normal)
-        for (auto& v : values) {
-          auto p = V3(v);
-          normals.push_back(flags & 2 ? MakeTuple(Fixed(p[0], 14, -32768, 32767),
-                                                  Fixed(p[1], 14, -32768, 32767),
-                                                  Fixed(p[2], 14, -32768, 32767))
-                                      : XYZ(p));
-        }
+        ReadNormals(values);
     }
     Require(attributes.contains(Attr::Position), "CMDL requires a position table");
     if (auto* skin = model.FindSection("skin"); skin && !skin->mRows.empty()) {
@@ -221,6 +217,41 @@ struct Geometry {
       }
     }
   }
+  void ReadNormals(const Tuple& values) {
+    struct PackedNormal {
+      size_t index;
+      bool hasGridValue;
+    };
+    std::map< std::array< s16, 3 >, PackedNormal > packed;
+    for (const auto& value : values) {
+      const auto n = V3(value);
+      if (!fixedNormals) {
+        normals.push_back(XYZ(n));
+        continue;
+      }
+      // Distinct authored normals can map to the same native S16.14 entry.
+      // Preserve slots explicitly authored on the fixed grid, including duplicates.
+      std::array< s16, 3 > key{};
+      bool onGrid = true;
+      for (size_t i = 0; i < 3; ++i) {
+        const float scaled = std::ldexp(n[i], 14);
+        const float truncated = std::trunc(scaled);
+        Require(truncated >= INT16_MIN && truncated <= INT16_MAX,
+                "normal exceeds the native GX fixed-point range");
+        key[i] = static_cast< s16 >(truncated);
+        onGrid &= scaled == truncated;
+      }
+      const auto index = normals.size();
+      const auto [it, inserted] = packed.try_emplace(key, PackedNormal{index, false});
+      if (inserted || (onGrid && it->second.hasGridValue)) {
+        normalIndices.push_back(index);
+        normals.push_back(MakeTuple(int(key[0]), int(key[1]), int(key[2])));
+      } else {
+        normalIndices.push_back(it->second.index);
+      }
+      it->second.hasGridValue |= onGrid;
+    }
+  }
   size_t corner(Attr a, s64 index, bool shortUv) {
     Require(index >= 0, "negative vertex index");
     if (a < Attr::Position) {
@@ -229,6 +260,8 @@ struct Geometry {
     }
     const auto& values = *attributes.at(a).values;
     Require(size_t(index) < values.size(), "vertex index exceeds authored array");
+    if (a == Attr::Normal && fixedNormals)
+      return normalIndices[index];
     if (a == Attr::Position || a == Attr::Normal)
       return index;
     auto& table = a == Attr::Color0 || a == Attr::Color1 ? colors
@@ -352,9 +385,9 @@ void OptimizeDraws(Encoding& packed, std::span< const GxCorner > corners, size_t
 
 class SurfaceGeometry {
   EPrimeCookTarget target;
-  std::vector< bool > seen;
+  std::set< std::vector< s64 > > seenCorners;
   Vector positionSum{}, normalSum{};
-  size_t positionCount = 0, triangleCount = 0;
+  size_t triangleCount = 0;
 
   Vector Unit(const Vector& v) const {
     if (target == EPrimeCookTarget::Trilogy) {
@@ -373,12 +406,10 @@ class SurfaceGeometry {
   }
 
 public:
-  SurfaceGeometry(size_t positions, EPrimeCookTarget target) : target(target), seen(positions) {}
-  void Position(size_t index, const Vector& p) {
-    if (seen[index])
+  explicit SurfaceGeometry(EPrimeCookTarget target) : target(target) {}
+  void Corner(std::vector< s64 > corner, const Vector& p) {
+    if (!seenCorners.insert(std::move(corner)).second)
       return;
-    seen[index] = true;
-    ++positionCount;
     for (size_t axis = 0; axis < 3; ++axis)
       positionSum[axis] += p[axis];
   }
@@ -407,9 +438,15 @@ public:
       normalSum[i] += face[i];
   }
   Vector Center() const {
-    return positionCount ? Vector{positionSum[0] / positionCount, positionSum[1] / positionCount,
-                                  positionSum[2] / positionCount}
-                         : Vector{};
+    if (seenCorners.empty())
+      return {};
+    const float count = static_cast< float >(seenCorners.size());
+    if (target == EPrimeCookTarget::Trilogy) {
+      const float reciprocal = 1.f / count;
+      return {positionSum[0] * reciprocal, positionSum[1] * reciprocal,
+              positionSum[2] * reciprocal};
+    }
+    return {positionSum[0] / count, positionSum[1] / count, positionSum[2] / count};
   }
   Vector Normal() const {
     if (!triangleCount)
@@ -475,7 +512,7 @@ void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
           "GX format 2 requires fixed-point normals when normals are enabled");
   const u32 format = slot.packedUv ? 2 : geometry.fixedNormals ? 1 : 0;
   auto layout = Descriptor(AsTuple(mesh.at(4)), slot.descriptor);
-  SurfaceGeometry surface(geometry.positions.size(), target);
+  SurfaceGeometry surface(target);
   Encoding authored;
   size_t vertexBytes = 0;
   for (const auto& field : layout)
@@ -492,15 +529,18 @@ void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
       Require(src.size() == AsTuple(mesh.at(4)).size(), "invalid corner width");
       GxCorner dst;
       dst.reserve(layout.size());
+      std::vector< s64 > authoredCorner;
+      authoredCorner.reserve(layout.size());
       for (auto [attribute, source, limit] : layout) {
-        auto index = geometry.corner(attribute, AsInteger(src.at(source)), slot.packedUv);
+        const auto authoredIndex = AsInteger(src.at(source));
+        authoredCorner.push_back(authoredIndex);
+        auto index = geometry.corner(attribute, authoredIndex, slot.packedUv);
         Require(index <= limit, "index exceeds material's GX field width");
         dst.push_back(static_cast< u16 >(index));
-        if (attribute == Attr::Position) {
+        if (attribute == Attr::Position)
           triangle[i % 3] = V3(geometry.positions[index]);
-          surface.Position(index, triangle[i % 3]);
-        }
       }
+      surface.Corner(std::move(authoredCorner), triangle[i % 3]);
       corners.push_back(std::move(dst));
       if (i % 3 == 2)
         surface.Triangle(triangle);

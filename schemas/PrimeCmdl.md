@@ -15,6 +15,18 @@ choosing the smaller 32-byte-aligned display list. Ties favor fewer commands,
 then fewer unpadded bytes, then the authored batches. Both encodings preserve
 triangle order, winding and enabled corner attributes.
 
+The surface center is the arithmetic mean of the positions of distinct authored
+corners. Visit the triangles in order and count the first occurrence of each
+tuple of enabled attribute indices. A split normal or UV can make one position
+contribute more than once. Add each component in f32. GameCube divides the
+component sum by the count. Trilogy multiplies it by the f32 reciprocal of the
+count. An empty surface has center (0, 0, 0).
+
+The cooker counts corners before packing normals. Converting a float normal to
+S16.14 truncates each component towards zero. Distinct float normals can pack
+to the same slot and erase a seam from the native display list. In that case
+the packed mesh alone does not identify the original corner weights.
+
 For surface normals, each triangle contributes its unit face normal. A triangle
 with a repeated vertex contributes zero to the sum and still counts towards
 the average. The cooker accumulates in draw order and normalizes the mean

@@ -85,16 +85,36 @@ def test(tool, root):
     check_draws("draw-limit", [full_list, [a, b, c]], [(0x90, full_list), (0x90, [a, b, c])])
 
     # One material surface with two perpendicular faces of unequal area.
-    # Their shared edge also has a UV seam. The center uses each position index
-    # once, while each face contributes one unit vector to the surface normal.
+    # Their shared edge has a UV seam at both ends. All six attribute tuples
+    # contribute to the center, and both faces contribute to the normal.
     folded = root / "folded.chirm"
     folded.write_text(template.replace("(0, 1, 0))", "(0, 0, 4))", 1).replace(
         original_batch, "(((0, 0, 0), (1, 0, 1), (2, 0, 2), (0, 0, 1), (3, 0, 3), (1, 0, 0)))", 1))
     _, variants, sections = cook("folded", folded)
     lower = sections[variants + 5]
-    assert struct.unpack_from(">fff", lower) == (0.5, 0.25, 1.0)
+    assert lower[:12] == struct.pack(">3f", 3/6, 1/6, 4/6)
     assert all(math.isclose(x, y, abs_tol=1e-7) for x, y in
                zip(struct.unpack_from(">fff", lower, 32), (0.0, 2**-0.5, 2**-0.5)))
+
+    # Two authoring meshes can pack to the same normal table and GX draws.
+    # Counting the distinct authored corner at A changes only the surface center.
+    fixed = template.replace("materialSets =", "modelFlags = CMDL.FixedPointNormals\n    materialSets =", 1)
+    for target in ("gamecube", "trilogy"):
+        cooked = []
+        for seam in (False, True):
+            label = f"precision-{target}-{seam}"
+            path = root / (label + ".chirm")
+            triangles = f"(((0, 0, 0), (1, 0, 1), (2, 0, 2), (0, {int(seam)}, 0), (2, 0, 2), (3, 0, 3)))"
+            normals = "((0, 0, 1), (0.00005, 0, 1))" if seam else "((0, 0, 1))"
+            path.write_text(fixed.replace(original_batch, triangles, 1).replace("((0, 0, 1))", normals, 1))
+            _, variants, sections = cook(label, path, "--target", target)
+            assert sections[variants + 1] == struct.pack(">hhh", 0, 0, 16384).ljust(32, b"\0")
+            surface = sections[variants + 5]
+            center = 0.4 if seam else 0.5
+            assert surface[:12] == struct.pack(">3f", center, center, 0)
+            sections[variants + 5] = surface[12:]
+            cooked.append(sections)
+        assert cooked[0] == cooked[1]
 
     # The edge subtractions, squared length and final rounding differ by target.
     skewed = root / "skewed.chirm"
