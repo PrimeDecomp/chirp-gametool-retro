@@ -4,8 +4,8 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <map>
-#include <numeric>
 #include <span>
 #include <tuple>
 
@@ -75,12 +75,6 @@ struct Bounds {
       high[i] = valid ? std::max(high[i], p[i]) : p[i];
     }
     valid = true;
-  }
-  Vector Center() const {
-    Vector c;
-    for (size_t i = 0; i < 3; ++i)
-      c[i] = std::midpoint(low[i], high[i]);
-    return c;
   }
 };
 struct Attribute {
@@ -356,14 +350,83 @@ void OptimizeDraws(Encoding& packed, std::span< const GxCorner > corners, size_t
   packed.bytes += best.back().bytes;
 }
 
+class SurfaceGeometry {
+  std::vector< bool > seen;
+  Vector positionSum{}, normalSum{};
+  size_t positionCount = 0, triangleCount = 0;
+
+  static Vector Unit(const Vector& v) {
+    const float squared =
+        static_cast< float >(double(v[0]) * v[0] + double(v[1]) * v[1] + double(v[2]) * v[2]);
+    if (squared == 0)
+      return {};
+    const double length = std::sqrt(double(squared));
+    return {float(v[0] / length), float(v[1] / length), float(v[2] / length)};
+  }
+
+public:
+  explicit SurfaceGeometry(size_t positions) : seen(positions) {}
+  void Position(size_t index, const Vector& p) {
+    if (seen[index])
+      return;
+    seen[index] = true;
+    ++positionCount;
+    for (size_t axis = 0; axis < 3; ++axis)
+      positionSum[axis] += p[axis];
+  }
+  void Triangle(const std::array< Vector, 3 >& p) {
+    // The first edge is stored as a float vector. Keep the second subtraction
+    // wide through the determinant, then round the three cross components.
+    Vector first, cross;
+    std::array< double, 3 > second;
+    for (size_t i = 0; i < 3; ++i) {
+      first[i] = p[1][i] - p[0][i];
+      second[i] = double(p[2][i]) - p[0][i];
+    }
+    for (size_t i = 0; i < 3; ++i) {
+      auto j = (i + 1) % 3, k = (i + 2) % 3;
+      cross[i] = static_cast< float >(first[j] * second[k] - first[k] * second[j]);
+    }
+    auto face = Unit(cross);
+    for (size_t i = 0; i < 3; ++i)
+      normalSum[i] += face[i];
+    ++triangleCount;
+  }
+  Vector Center() const {
+    return positionCount ? Vector{positionSum[0] / positionCount, positionSum[1] / positionCount,
+                                  positionSum[2] / positionCount}
+                         : Vector{};
+  }
+  Vector Normal() const {
+    if (!triangleCount)
+      return {1, 0, 0};
+    const Vector mean{normalSum[0] / triangleCount, normalSum[1] / triangleCount,
+                      normalSum[2] / triangleCount};
+    constexpr float epsilon = std::numeric_limits< float >::epsilon();
+    if (std::ranges::all_of(mean, [](float component) { return std::abs(component) < epsilon; }))
+      return {1, 0, 0};
+    // Prime stores the normalized mean as a unit vector. The second
+    // normalization acts on the rounded components of the first.
+    return Unit(Unit(mean));
+  }
+};
+
 constexpr size_t maxInputCorners = 65535;
 Tuple WriteDraws(std::span< const GxCorner > corners, const Encoding& authored, size_t vertexBytes,
                  u32 format) {
+  // The Prime stripifier emits runs of strips and fans, followed by at most one
+  // list of remaining triangles. Keep these authored boundaries when the mesh
+  // already supplies them. Newly triangulated or mixed batches can be repacked.
+  bool partitioned =
+      authored.draws.size() > 1 &&
+      std::none_of(authored.draws.begin(), authored.draws.end() - 1,
+                   [](const DrawRange& draw) { return draw.mode == DrawMode::Triangles; });
   Encoding packed;
-  for (size_t i = 0; i < corners.size(); i += maxInputCorners)
-    OptimizeDraws(packed, corners.subspan(i, std::min(maxInputCorners, corners.size() - i)), i / 3,
-                  vertexBytes);
-  const auto& chosen = authored.Cost() <= packed.Cost() ? authored : packed;
+  if (!partitioned)
+    for (size_t i = 0; i < corners.size(); i += maxInputCorners)
+      OptimizeDraws(packed, corners.subspan(i, std::min(maxInputCorners, corners.size() - i)),
+                    i / 3, vertexBytes);
+  const auto& chosen = partitioned || authored.Cost() <= packed.Cost() ? authored : packed;
   Tuple draws;
   for (const auto& run : chosen.draws) {
     Tuple vertices;
@@ -390,8 +453,7 @@ void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
           "GX format 2 requires fixed-point normals when normals are enabled");
   const u32 format = slot.packedUv ? 2 : geometry.fixedNormals ? 1 : 0;
   auto layout = Descriptor(AsTuple(mesh.at(4)), slot.descriptor);
-  Bounds bounds;
-  std::array< double, 3 > normal{};
+  SurfaceGeometry surface(geometry.positions.size());
   Encoding authored;
   size_t vertexBytes = 0;
   for (const auto& field : layout)
@@ -402,7 +464,7 @@ void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
     auto& triangles = AsTuple(batches[j]);
     Require(triangles.size() % 3 == 0, "incomplete CHIRP triangle");
     const size_t batchStart = corners.size();
-    std::array< Vector, 3 > tri;
+    std::array< Vector, 3 > triangle{};
     for (size_t i = 0; i < triangles.size(); ++i) {
       auto& src = AsTuple(triangles[i]);
       Require(src.size() == AsTuple(mesh.at(4)).size(), "invalid corner width");
@@ -413,18 +475,13 @@ void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
         Require(index <= limit, "index exceeds material's GX field width");
         dst.push_back(static_cast< u16 >(index));
         if (attribute == Attr::Position) {
-          tri[i % 3] = V3(geometry.positions[index]);
-          bounds.Add(tri[i % 3]);
+          triangle[i % 3] = V3(geometry.positions[index]);
+          surface.Position(index, triangle[i % 3]);
         }
       }
       corners.push_back(std::move(dst));
-      if (i % 3 == 2) {
-        for (size_t k = 0; k < 3; ++k) {
-          auto a = (k + 1) % 3, b = (k + 2) % 3;
-          normal[k] += (double(tri[1][a]) - tri[0][a]) * (double(tri[2][b]) - tri[0][b]) -
-                       (double(tri[1][b]) - tri[0][b]) * (double(tri[2][a]) - tri[0][a]);
-        }
-      }
+      if (i % 3 == 2)
+        surface.Triangle(triangle);
     }
     for (size_t start = batchStart; start < corners.size(); start += maxInputCorners) {
       auto group =
@@ -433,12 +490,8 @@ void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
     }
   }
   auto draws = WriteDraws(corners, authored, vertexBytes, format);
-  Vector n{};
-  auto mag = std::hypot(normal[0], normal[1], normal[2]);
-  if (mag > 0)
-    for (size_t i = 0; i < 3; ++i)
-      n[i] = float(normal[i] / mag);
-  AddRow(output, MakeFields(XYZ(bounds.Center()), material, 32768, 0, 0, XYZ(n), Tuple{}, draws));
+  AddRow(output, MakeFields(XYZ(surface.Center()), material, 32768, 0, 0, XYZ(surface.Normal()),
+                            Tuple{}, draws));
 }
 } // namespace
 

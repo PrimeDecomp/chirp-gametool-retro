@@ -59,11 +59,13 @@ def check(project, pak, tool, output):
 
     bpy.ops.wm.read_homefile(use_empty=True)
     assert bpy.ops.import_scene.chirm(filepath=str(model_file), project_root=str(project)) == {'FINISHED'}
+    assert sum(obj.type == "MESH" for obj in bpy.context.scene.objects) == 1
     mesh = bpy.context.active_object.data
     clean = output / 'clean.chirm'
     assert bpy.ops.export_scene.chirm(filepath=str(clean)) == {'FINISHED'}
     game_clean = cook(clean, 'clean.CMDL')
     assert game_clean == cook(model_file, 'source.CMDL')
+    assert game_clean == expected_model, 'Blender round trip changed the retail Varia CMDL'
     assert 'nativeModel' not in model_file.read_text()
     assert not list(project.rglob('*.layout.chirm'))
     orig, _, orig_mats = model(expected_model)
@@ -88,6 +90,9 @@ def check(project, pak, tool, output):
     cooked = cook(edited, 'edited.CMDL')
     before, _, old_mats = model(expected_model)
     after, _, new_mats = model(cooked)
+    surfaces = list(zip(before[7:], after[7:], strict=True))
+    assert any(old[:12] != new[:12] for old, new in surfaces), "Vertex edit left all surface centers unchanged"
+    assert any(old[32:44] != new[32:44] for old, new in surfaces), "Vertex edit left all surface normals unchanged"
     positions = bytearray(before[1])
     struct.pack_into('>3f', positions, 12 * native_index, *mesh.vertices[point].co)
     assert after[1] == positions

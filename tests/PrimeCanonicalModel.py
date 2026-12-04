@@ -1,4 +1,5 @@
 """Compile edited standard CHIRP triangles and linked GX programs without a native layout."""
+import math
 import shutil
 import struct
 import subprocess
@@ -82,6 +83,26 @@ def test(tool, root):
                 [(0x98, [a, b, c, d, a, b]), (0xa0, [a, b, d, c, b])])
     full_list = [a, b, c] * 21845
     check_draws("draw-limit", [full_list, [a, b, c]], [(0x90, full_list), (0x90, [a, b, c])])
+
+    # One material surface with two perpendicular faces of unequal area.
+    # Their shared edge also has a UV seam. The center uses each position index
+    # once, while each face contributes one unit vector to the surface normal.
+    folded = root / "folded.chirm"
+    folded.write_text(template.replace("(0, 1, 0))", "(0, 0, 4))", 1).replace(
+        original_batch, "(((0, 0, 0), (1, 0, 1), (2, 0, 2), (0, 0, 1), (3, 0, 3), (1, 0, 0)))", 1))
+    _, variants, sections = cook("folded", folded)
+    lower = sections[variants + 5]
+    assert struct.unpack_from(">fff", lower) == (0.5, 0.25, 1.0)
+    assert all(math.isclose(x, y, abs_tol=1e-7) for x, y in
+               zip(struct.unpack_from(">fff", lower, 32), (0.0, 2**-0.5, 2**-0.5)))
+
+    # These faces distinguish a rounded second edge and a single final normalization.
+    skewed = root / "skewed.chirm"
+    skewed.write_text(folded.read_text().replace(
+        "((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 0, 4))",
+        "((-4.2, -3.5, -7.6), (6.3, -0.7, 4.4), (-6.9, 1.5, 7.0), (-4.9, 4.6, -4.2))", 1))
+    _, variants, sections = cook("skewed", skewed)
+    assert sections[variants + 5][32:44] == bytes.fromhex("3f20c84b bf2bf7c8 bec91e12")
 
     # Pass through canonical CHIRB. The two variants and their links survive.
     for endian in ("big", "little"):

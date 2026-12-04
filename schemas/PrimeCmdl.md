@@ -8,12 +8,23 @@ The Samus project uses a canonical `chirp_model` for each character model. Its
 vertex tables supply positions in the CSKR weight order. Mesh rows supply the
 triangles, corner attributes and material slots. The cooker resolves
 `@retro.materialSets` to compile the GX materials, rebuilds the bounds, and emits
-GX triangle lists, strips and fans. The cooker compares an encoding that keeps
-the authored primitive batches with one that repacks consecutive triangles. It
-chooses the smaller 32-byte-aligned surface display list, then the one with
-fewer GX commands. Ties on both use the shorter unpadded stream, with authored
-boundaries preferred if the byte counts also match. Both encodings preserve
-triangle order, winding and all enabled corner attributes.
+GX triangle lists, strips and fans. When the mesh supplies a sequence of strip
+or fan batches with an optional final triangle list, the cooker retains their
+boundaries. For other meshes it compares authored batches with repacked runs,
+choosing the smaller 32-byte-aligned display list. Ties favor fewer commands,
+then fewer unpadded bytes, then the authored batches. Both encodings preserve
+triangle order, winding and enabled corner attributes.
+
+The surface center is the arithmetic mean of its referenced position indices.
+Each index contributes once, in first-corner order, even across UV seams.
+The surface normal gives each triangle equal weight. For vertices A, B and C,
+the cooker rounds B − A to f32, keeps C − A in f64 through the cross product,
+then rounds the cross product to f32. Normalization rounds the squared length
+to f32 before taking its square root and dividing in f64. Both the center and
+the mean of the unit face normals accumulate in f32. The cooker normalizes
+the mean direction twice, rounding the components after each normalization.
+An empty surface or a mean with every component below f32 epsilon in absolute
+value uses the positive X axis.
 
 Model flags can be edited directly in the canonical CHIRM. For example, the
 Varia Suit uses `modelFlags = 0x1 | 0x4`. The Retro reader also recognizes
