@@ -82,3 +82,12 @@ endfunction()
 
 check_format_error(Unknown "no CHIRM document factory registered for chirp_unknown")
 check_format_error(Texture "CHIRB sections are incompatible with chirp_texture")
+
+set(textureProject "${SOURCE}/../examples/material-sets")
+file(WRITE "${WORK}/existing.TXTR" "keep")
+execute_process(COMMAND "${TOOL}" cook "${textureProject}/textures/Chalk.chirm" "${WORK}/existing.TXTR"
+  --project-root "${textureProject}" RESULT_VARIABLE status ERROR_VARIABLE error)
+file(READ "${WORK}/existing.TXTR" preserved)
+if(status EQUAL 0 OR NOT error MATCHES "CMPR" OR NOT preserved STREQUAL "keep")
+  message(FATAL_ERROR "Failed TXTR cook changed its output or lost its format diagnostic: ${error}")
+endif()

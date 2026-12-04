@@ -29,6 +29,16 @@ build/retro-chirp consume armature.chirb extracted/armature.chirm --project-root
 
 Pass `--endian little` (the default) or `--endian big` on both commands to select the CHIRB byte order. Create the output directory first. By default, `produce` resolves paths relative to the input document's directory. `consume` writes images under the output document's directory. Use `--project-root` to select a different root. Automatic Model detection requires a CGEO mesh section or a CVAT vertex attribute section. A CUSR section identifies a Retro texture only when it contains the Retro texture reference record. To choose the document type explicitly, pass `--format Model`, `Texture`, `Armature`, `Material`, or `RetroTexture` to `consume`.
 
+## Native Prime TXTR output
+
+`retro-chirp cook` writes a native big-endian Prime TXTR from a CMPR `chirp_texture` or a
+`retro_texture` binding. A binding can specify `storedImageBytes` for a short cooked payload.
+Use a new output filename. The command leaves an existing output intact.
+
+```sh
+retro-chirp cook project/Texture.chirm output/Texture.TXTR --project-root project
+```
+
 ## Retro textures
 
 A `retro_texture` CHIRM references separate ordinary `chirp_texture` documents. `CTexture` supplies the GX image and its dimensions. For indexed images, `CGraphicsPalette` supplies a single IA8, RGB565, or RGB5A3 image with its own dimensions. Multiple textures can reference the same palette. The schema for the `@retro` fields is in `schemas/RetroTexture.json`. The complete projects in `examples/indexed` include their source TGAs.

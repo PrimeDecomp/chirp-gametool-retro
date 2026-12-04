@@ -4,6 +4,7 @@
 #include "libchirp/gx/Texture.hpp"
 
 #include "retro/AssetPools.hpp"
+#include <iosfwd>
 #include <optional>
 
 namespace retro {
@@ -22,6 +23,10 @@ SRetroTexture LoadRetroTexture(const std::filesystem::path& path,
 
 SRetroTexture LoadRetroTexture(const std::filesystem::path& path,
                                const std::filesystem::path& projectRoot, SAssetPools& pools);
+
+// Write a native Prime CMPR TXTR from a texture CHIRM or its Retro wrapper.
+void CookPrimeTxtr(const std::filesystem::path& path, const std::filesystem::path& projectRoot,
+                   std::ostream& output);
 
 // Recover the stored payload extent and mip choices from an existing texture.
 chirp::text::ChirpTextDocument DescribeRetroTexture(const chirp::gx::ChirpTexture& original,

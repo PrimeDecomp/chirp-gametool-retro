@@ -5,6 +5,8 @@
 #include "libchirp-text/ChirpTextParser.hpp"
 #include "retro/DocumentFactory.hpp"
 
+#include <array>
+#include <athena/MemoryWriter.hpp>
 #include <charconv>
 #include <format>
 #include <fstream>
@@ -234,6 +236,16 @@ binary::ChirpBinary ConsumeDocument(const Document& document, const fs::path& ro
   return binaryFile;
 }
 
+gx::ChirpTexture TextureFromDocument(const Document& doc, const fs::path& root) {
+  Require(doc.mTypeName == "chirp_texture",
+          "Retro texture component must reference a normal chirp_texture CHIRM");
+  auto binary = ConsumeDocument(doc, root);
+  auto* section = binary.FindSection< binary::ChirpBinaryTextures >(kTexturesSection);
+  Require(section && section->GetTextures().size() == 1,
+          "component CHIRM must contain exactly one texture");
+  return std::move(*section->GetTextures().begin()->second);
+}
+
 } // namespace
 
 Document ReadProjectDocument(const fs::path& path, const fs::path& root) {
@@ -242,16 +254,28 @@ Document ReadProjectDocument(const fs::path& path, const fs::path& root) {
 }
 
 gx::ChirpTexture LoadTextureComponent(const std::string& reference, const fs::path& root) {
-  const fs::path target = ResolveProjectPath(root, reference);
-  std::set< fs::path > active;
-  auto doc = LoadDocument(target, root, active);
-  Require(doc.mTypeName == "chirp_texture",
-          "Retro texture component must reference a normal chirp_texture CHIRM");
-  auto binary = ConsumeDocument(doc, root);
-  auto* section = binary.FindSection< binary::ChirpBinaryTextures >(kTexturesSection);
-  Require(section && section->GetTextures().size() == 1,
-          "component CHIRM must contain exactly one texture");
-  return std::move(*section->GetTextures().begin()->second);
+  return TextureFromDocument(ReadProjectDocument(ResolveProjectPath(root, reference), root), root);
+}
+
+void CookPrimeTxtr(const fs::path& path, const fs::path& projectRoot, std::ostream& output) {
+  const auto root = fs::canonical(projectRoot);
+  auto doc = ReadProjectDocument(path, root);
+  SAssetPools pools;
+  auto texture = doc.mTypeName == "retro_texture"
+                     ? ResolveTextureReferences(ReadTextureReferences(doc), root, pools).texture
+                     : TextureFromDocument(doc, root);
+  Require(texture.GetFormat() == gx::TexFmt::CMPR, "Prime TXTR cooking currently supports CMPR");
+  constexpr u32 primeCmprFormat = 10;
+  std::array< u8, 12 > header{};
+  athena::io::MemoryWriter writer(header.data(), header.size());
+  writer.writeUint32Big(primeCmprFormat);
+  writer.writeUint16Big(texture.GetWidth());
+  writer.writeUint16Big(texture.GetHeight());
+  writer.writeUint32Big(texture.GetMipCount());
+  output.write(reinterpret_cast< const char* >(header.data()), header.size());
+  const auto& data = texture.GetImageData();
+  output.write(reinterpret_cast< const char* >(data.data()), data.size());
+  Require(output.good(), "cannot write Prime TXTR");
 }
 
 SRetroTexture LoadRetroTexture(const fs::path& path, const fs::path& projectRoot) {

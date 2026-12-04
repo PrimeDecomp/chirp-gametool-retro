@@ -16,7 +16,7 @@
 namespace {
 namespace fs = std::filesystem;
 
-enum class ECommand { Produce, Consume };
+enum class ECommand { Produce, Consume, Cook };
 
 struct SOptions {
   ECommand command;
@@ -36,7 +36,8 @@ SOptions ParseArguments(int argc, char** argv) {
         "usage: retro-chirp produce|consume INPUT OUTPUT [--project-root "
         "DIR] [--endian big|little] [--format "
         "Model|Texture|Material|Armature|RetroTexture|RetroMaterial|RetroMaterialSet] "
-        "[--texture-definition CHIRM] [--name-map JSON [--asset-id HEX]]");
+        "[--texture-definition CHIRM] [--name-map JSON [--asset-id HEX]]\n"
+        "       retro-chirp cook INPUT.chirm OUTPUT.TXTR [--project-root DIR]");
   }
 
   SOptions options;
@@ -45,6 +46,8 @@ SOptions ParseArguments(int argc, char** argv) {
     options.command = ECommand::Produce;
   } else if (command == "consume") {
     options.command = ECommand::Consume;
+  } else if (command == "cook") {
+    options.command = ECommand::Cook;
   } else {
     throw std::invalid_argument("unknown command");
   }
@@ -54,8 +57,15 @@ SOptions ParseArguments(int argc, char** argv) {
   if (fs::weakly_canonical(options.inputPath) == fs::weakly_canonical(options.outputPath)) {
     throw std::invalid_argument("input and output must differ");
   }
+  if (options.command == ECommand::Cook) {
+    std::string extension = options.outputPath.extension().string();
+    for (char& c : extension)
+      c = static_cast< char >(std::toupper(static_cast< unsigned char >(c)));
+    if (extension != ".TXTR")
+      throw std::invalid_argument("cook expects a Prime .TXTR output file");
+  }
   const auto& documentPath =
-      options.command == ECommand::Produce ? options.inputPath : options.outputPath;
+      options.command == ECommand::Consume ? options.outputPath : options.inputPath;
   options.projectRoot = documentPath.parent_path();
   bool explicitRoot = false;
 
@@ -68,7 +78,7 @@ SOptions ParseArguments(int argc, char** argv) {
     if (flag == "--project-root") {
       options.projectRoot = fs::absolute(value);
       explicitRoot = true;
-    } else if (flag == "--endian" || flag == "-e") {
+    } else if ((flag == "--endian" || flag == "-e") && options.command != ECommand::Cook) {
       if (value == "big") {
         options.byteOrder = athena::Endian::Big;
       } else if (value == "little") {
@@ -132,6 +142,13 @@ void ConvertFile(const SOptions& options) {
   std::ofstream output(stagedPath, std::ios::binary);
   output.exceptions(std::ios::badbit | std::ios::failbit);
 
+  if (options.command == ECommand::Cook) {
+    retro::CookPrimeTxtr(options.inputPath, options.projectRoot, output);
+    output.close();
+    // Publish the completed asset only if the destination is still available.
+    fs::create_hard_link(stagedPath, options.outputPath);
+    return;
+  }
   if (options.command == ECommand::Produce) {
     auto binary = retro::Consume(options.inputPath, options.projectRoot);
     athena::io::VectorWriter writer;

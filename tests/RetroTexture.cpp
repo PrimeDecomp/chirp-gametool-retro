@@ -15,6 +15,35 @@ void Check(bool ok, const char* message) {
     throw std::runtime_error(message);
 }
 
+void TestPrimeTxtr(const fs::path& work) {
+  using namespace chirp::gx;
+  chirp::ChirpTemporaryFolder dir(work);
+  const auto& root = dir.GetPath();
+  ChirpTexture texture("Blocks", 8, 8, TexFmt::CMPR, PaletteFmt::IA8, 1, TexWrapMode::Clamp,
+                       TexWrapMode::Clamp, TexFilter::Near, TexFilter::Near, Anisotropy::Aniso_1,
+                       0.f, 0.f, 0.f, false, false);
+  const std::vector< u8 > block = {0xff, 0xff, 0, 0, 0x1b, 0xe4, 0x55, 0xaa};
+  auto& data = texture.GetImageData();
+  data.clear();
+  for (unsigned i = 0; i < 4; ++i)
+    data.insert(data.end(), block.begin(), block.end());
+  texture.ExportImage(root / "Blocks.dds");
+  std::ofstream(root / "Blocks.chirm")
+      << "chirp_texture\n%textures%\ncount 1\n"
+         "%{ \"Blocks\", 8, 8, 0, 1, CMPR, IA8, Clamp, Clamp, Near, Near, Aniso_1, "
+         "false, false, 0.0, 0.0, 0.0, \"$/Blocks.dds\" }%\n";
+  std::ofstream(root / "Short.chirm")
+      << "retro_texture\n@retro { CTexture = \"$/Blocks.chirm\" storedImageBytes = 21 }\n";
+  const std::string header("\0\0\0\x0a\0\x08\0\x08\0\0\0\x01", 12);
+  for (const auto& [name, extent] : {std::pair{"Blocks.chirm", 32}, {"Short.chirm", 21}}) {
+    std::ostringstream output;
+    retro::CookPrimeTxtr(root / name, root, output);
+    Check(output.str() ==
+              header + std::string(reinterpret_cast< const char* >(data.data()), extent),
+          "incorrect Prime TXTR header or GX payload");
+  }
+}
+
 void TestEmbeddedPyramid(const fs::path& work) {
   using namespace chirp::gx;
   chirp::ChirpTemporaryFolder dir(work);
@@ -75,6 +104,7 @@ void TestEmbeddedPyramid(const fs::path& work) {
 void Test(const fs::path& root, const fs::path& work) {
   chirp::Init();
   TestEmbeddedPyramid(work);
+  TestPrimeTxtr(work);
   retro::SAssetPools pools;
   auto asset = retro::LoadRetroTexture(root / "Checker.chirm", root, pools);
   auto other = retro::LoadRetroTexture(root / "Detail.chirm", root, pools);
