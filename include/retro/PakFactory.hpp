@@ -9,6 +9,7 @@
 #include <vector>
 
 namespace retro {
+struct SCookedModel;
 class IPakSource {
 public:
   virtual ~IPakSource() = default;
@@ -46,6 +47,9 @@ public:
   explicit CResourceDecoders(std::shared_ptr< const CResourceDecoders > common = {})
   : m_common(std::move(common)) {}
   void Register(chirp::FourCC type, Decoder decoder);
+  using ModelDecoder = std::function< SCookedModel(const SObjectTag&, std::span< const u8 >,
+                                                   const CVParamTransfer&) >;
+  void RegisterModel(chirp::FourCC type, ModelDecoder decode);
   const Decoder* Find(chirp::FourCC type) const;
 
 private:

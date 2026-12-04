@@ -110,3 +110,7 @@ const auto& model = std::any_cast<const Model&>(token.GetObj());
 `IObjectStore` provides lookup by tag or PAK name, with optional parameters. Tokens for the same tag share a reference. `GetObj()` on the token locks the decoded object until the token unlocks or is destroyed. `HasObject` checks for a reference or a buildable resource. `ObjectIsLive` checks whether its decoded object is resident.
 
 For a prebuilt encounter/nod installation, point `CMAKE_PREFIX_PATH` at the extracted libnod release. CMake otherwise builds the pinned nod source using Rust. The test image in `tests/fixtures/Mounts.rvz` contains synthetic Prime, Echoes and Corruption PAKs.
+
+### Restoring model surfaces
+
+Game decoders register CMDL or world geometry with `CResourceDecoders::RegisterModel`. Supply the cooked surface order, material slot, lightmap channel mask and any packed UV array. Assign equal base material IDs only when the bindings across a material set agree apart from lightmap pages. Give independent world objects and local matrix palettes distinct draw spaces. The uncooker records each source surface and its original material in the model's `retro.surfaceRanges` userdata.

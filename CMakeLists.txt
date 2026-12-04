@@ -52,6 +52,7 @@ add_library(chirp_retro STATIC
   src/Document.cpp
   src/DocumentFactory.cpp
   src/Geometry.cpp
+  src/ModelUncooker.cpp
   src/RetroTexture.cpp
   src/TextureMip.cpp
   src/ResourceNames.cpp
@@ -77,6 +78,12 @@ target_link_libraries(retro-chirp PRIVATE chirp::retro)
 if(PROJECT_IS_TOP_LEVEL)
   include(CTest)
   if(BUILD_TESTING)
+    add_executable(retro-model-uncooker-test tests/ModelUncooker.cpp)
+    target_link_libraries(retro-model-uncooker-test PRIVATE chirp::retro)
+    add_test(NAME retro-model-uncooker COMMAND retro-model-uncooker-test
+      "${CMAKE_CURRENT_BINARY_DIR}/test-surfaces")
+    set_tests_properties(retro-model-uncooker PROPERTIES FIXTURES_SETUP lightmap-models)
+
     add_executable(retro-disc-store-test tests/DiscObjectStore.cpp)
     target_link_libraries(retro-disc-store-test PRIVATE chirp::retro)
     add_test(NAME retro-disc-store COMMAND retro-disc-store-test
