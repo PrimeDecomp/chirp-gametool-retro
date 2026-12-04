@@ -19,6 +19,9 @@ Configure with CMake 3.25 or later and a C++23 compiler. CMake fetches the pinne
 
 ## Command line
 
+`retro-chirp format INPUT.chirm OUTPUT.chirm` adds a `#` comment beside each documented field and keeps a scalar reference with its key.
+It works on individual documents without resolving a project and preserves empty animation placeholders.
+
 ```sh
 cmake -S . -B build
 cmake --build build
@@ -121,6 +124,18 @@ const auto& model = std::any_cast<const Model&>(token.GetObj());
 
 For a prebuilt encounter/nod installation, point `CMAKE_PREFIX_PATH` at the extracted libnod release. CMake otherwise builds the pinned nod source using Rust. The test image in `tests/fixtures/Mounts.rvz` contains synthetic Prime, Echoes and Corruption PAKs.
 
+The Prime uncooker looks up each CMDL or MREA material in
+`data/prime1-material-names.json` and writes the name into its binding CHIRM.
+The catalog key is the uppercase seed-zero XXH64 of the native material record followed by
+its bound TXTR IDs as big-endian words in slot order. An unknown key gets the name
+`Material <hash>`. Pass `--material-names FILE.json` to either uncook command to use another
+catalog. Blender reads the authored name and mesh bindings retain their native slot numbers.
+
+Run `python3 tools/analyze_materials.py output.json *.pak --name-map names.json` to rebuild
+the catalog from Prime 1 archives and verified texture names. The offline scan follows TEV
+register use, texture-coordinate sources, UV animation and blending. The scanner needs
+libxxhash. The compiled uncooker reads the resulting JSON directly.
+
 ### Restoring model surfaces in Blender
 
 Game decoders register CMDL or world geometry with `CResourceDecoders::RegisterModel`. Supply the cooked surface order, material slot, lightmap channel mask and any packed UV array. Assign equal base material IDs only when the bindings across a material set agree apart from lightmap pages. Give independent world objects and local matrix palettes distinct draw spaces. The uncooker records each source surface and its original material in the model's `retro.surfaceRanges` userdata.
@@ -144,8 +159,15 @@ retro-chirp uncook-paks Project A.pak B.pak --name-map mp_resource_names_confirm
 retro-chirp uncook-asset Samus Metroid2.pak ANCS 77289A4A --name-map mp_resource_names_confirmed.json
 retro-chirp produce character.chirm character.chirb --endian big
 retro-chirp consume character.chirb restored.chirm --endian big
-retro-chirp cook restored.chirm character.ANCS
+retro-chirp cook restored.chirm character.ANCS --project-root Samus
 retro-chirp cook Project/A.pak.chirm rebuilt.pak --project-root Project --animation-source original-animations
+```
+
+To build the complete skinned Samus example, including the nine CMDLs, their GX materials and
+the CMPR texture documents, run the example extractor with the same PAK and verified name map.
+
+```sh
+python3 examples/samus_project.py Metroid2.pak mp_resource_names_confirmed.json Samus --tool ./retro-chirp
 ```
 
 ANCS, CINF, CSKR, EVNT and DGRP support standalone text, binary and native conversion.

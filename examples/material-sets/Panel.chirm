@@ -1,30 +1,74 @@
 chirp_model
-
 # Each surface uses the same slot in both named material sets.
+
 @retro
 {
-    materialSets = (
-        "$/Default.chirm",
-        "$/Alternate.chirm"
-    )
+    # materialSets: Material set CHIRMs available to this model, in variant order.
+    materialSets = ("$/Default.chirm", "$/Alternate.chirm")
 }
 
 %vertex_attributes%
+# Attribute semantic, component layout, storage type, fractional bits, ordered vertex values.
+# count: Number of following rows or entries.
 count 4
-%{ Position, PositionXyz, Float, 0, ((0,0,0), (1,0,0), (1,1,0), (0,1,0)) }%
-%{ Normal, NormalXyz, Float, 0, ((0,0,1)) }%
-%{ TexCoord0, TexCoordSt, Float, 0, ((0,0), (1,0), (1,1), (0,1)) }%
-%{ TexCoord1, TexCoordSt, Float, 0, ((0,0), (1,0), (1,1), (0,1)) }%
+
+%{
+    "Position",
+    "PositionXyz",
+    "Float",
+    0,
+    ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0))
+}%
+
+%{
+    "Normal",
+    "NormalXyz",
+    "Float",
+    0,
+    ((0, 0, 1))
+}%
+
+%{
+    "TexCoord0",
+    "TexCoordSt",
+    "Float",
+    0,
+    ((0, 0), (1, 0), (1, 1), (0, 1))
+}%
+
+%{
+    "TexCoord1",
+    "TexCoordSt",
+    "Float",
+    0,
+    ((0, 0), (1, 0), (1, 1), (0, 1))
+}%
 
 %meshes%
+# Surface name, material slot, minimum and maximum XYZ bounds, vertex descriptors, primitive batches.
+# Each descriptor pairs an attribute with its index mode. Each triangle corner follows descriptor order.
+# count: Number of following rows or entries.
 count 2
+
 %{
-    "Lower", "0", (0,0,0), (1,1,0),
-    ((Position, Index16), (Normal, Index16), (TexCoord0, Index16)),
-    (((0,0,0), (1,0,1), (2,0,2)))
+    "Lower",
+    "0",
+    (0, 0, 0),
+    (1, 1, 0),
+    (("Position", "Index16"), ("Normal", "Index16"), ("TexCoord0", "Index16")),
+    (((0, 0, 0), (1, 0, 1), (2, 0, 2)))
 }%
+
 %{
-    "Upper", "1", (0,0,0), (1,1,0),
-    ((Position, Index16), (Normal, Index16), (TexCoord0, Index16), (TexCoord1, Index16)),
-    (((0,0,0,0), (2,0,2,2), (3,0,3,3)))
+    "Upper",
+    "1",
+    (0, 0, 0),
+    (1, 1, 0),
+    (
+        ("Position", "Index16"),
+        ("Normal", "Index16"),
+        ("TexCoord0", "Index16"),
+        ("TexCoord1", "Index16")
+    ),
+    (((0, 0, 0, 0), (2, 0, 2, 2), (3, 0, 3, 3)))
 }%

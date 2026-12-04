@@ -103,6 +103,7 @@ class ModelMaterials:
             if not 0 <= slot < len(materials):
                 raise ValueError(f"Unbound Retro material slot {slot}")
             setup, bindings = materials[slot]
+            row = base.rows(base._chirp.parse(setup), "materials")[0]
             for binding in bindings:
                 if binding is None:
                     samples.append(None)
@@ -140,12 +141,9 @@ class ModelMaterials:
             used = {b[1]-4 for b in bindings if b and 4 <= b[1] < 12}
             if any(self.masks.get(slot, 0) & (1 << ch) and ch not in used for ch in range(8)):
                 raise ValueError(f"Material {slot} has no texture stage for its lightmap channel")
-        name = Path(self.set_names[index]).stem if self.sets else "Retro"
-        label = f"{name} material {slot}"
-        if self.sets:
-            row = base.rows(base._chirp.parse(setup), "materials")[0]
-            return self.renderer.gx_material(label, row, samples)
-        return self.renderer.material(label, samples)
+            return self.renderer.gx_material(row[0], row, samples)
+        return self.renderer.material(f"Retro material {slot}", samples)
+
 
 def open(doc, root):
     return ModelMaterials(doc, root)

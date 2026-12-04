@@ -1,9 +1,10 @@
 retro_texture
-
 # Each role points to an ordinary chirp_texture document in this project.
+
 @retro
 {
-    CTexture         = "$/textures/Checker.chirm"
+    # CTexture: CHIRM containing the texture image and sampling parameters.
+    CTexture = "$/textures/Checker.chirm"
+    # CGraphicsPalette: CHIRM containing palette entries for the indexed texture.
     CGraphicsPalette = "$/palettes/Shared.chirm"
-
 }

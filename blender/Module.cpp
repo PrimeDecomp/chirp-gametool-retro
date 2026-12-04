@@ -17,11 +17,13 @@ PyObject* Samples(PyObject*, PyObject* args) {
     return nullptr;
   try {
     SAssetPools pools;
-    auto set = LoadMaterialSet(ResolveProjectPath(root, reference), root, pools);
+    std::vector< std::string > labels;
+    auto set = LoadMaterialSet(ResolveProjectPath(root, reference), root, pools, &labels);
     PyRef materials(PyList_New(0));
     if (!materials)
       return nullptr;
-    for (const auto& binding : set) {
+    for (size_t slot = 0; slot < set.size(); ++slot) {
+      const auto& binding = set[slot];
       PyRef samples(PyList_New(0));
       if (!samples)
         return nullptr;
@@ -62,6 +64,7 @@ PyObject* Samples(PyObject*, PyObject* args) {
       auto& section = shader.mSections.emplace_back();
       section.mName = "materials";
       section.mRows.push_back(binding->setup->material);
+      section.mRows.back().mFields[0] = MakeValue(labels[slot]);
       std::ostringstream text;
       WriteDocument(text, shader);
       PyRef material(Py_BuildValue("(sO)", text.str().c_str(), samples.get()));

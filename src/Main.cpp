@@ -18,7 +18,7 @@
 namespace {
 namespace fs = std::filesystem;
 
-enum class ECommand { Produce, Consume, Cook };
+enum class ECommand { Produce, Consume, Cook, Format };
 
 struct SOptions {
   ECommand command;
@@ -37,10 +37,10 @@ struct SOptions {
 SOptions ParseArguments(int argc, char** argv) {
   if (argc < 4) {
     throw std::invalid_argument(
-        "usage: retro-chirp produce|consume INPUT OUTPUT [--project-root "
+        "usage: retro-chirp format|produce|consume INPUT OUTPUT [--project-root "
         "DIR] [--endian big|little] [--format "
         "Model|Texture|Material|Armature|RetroTexture|RetroMaterial|RetroMaterialSet|RetroAncs|"
-        "RetroCinf|RetroCskr|RetroDgrp|RetroEvnt] "
+        "RetroCinf|RetroCskr|RetroDgrp|RetroEvnt|RetroAncsPart] "
         "[--texture-definition CHIRM] [--name-map JSON [--asset-id HEX]]\n"
         "       retro-chirp cook INPUT.chirm OUTPUT.{ANCS,CINF,CSKR,DGRP,EVNT,TXTR,PAK} "
         "[--project-root DIR] [--animation-source DIR]\n       retro-chirp uncook-paks "
@@ -50,7 +50,9 @@ SOptions ParseArguments(int argc, char** argv) {
 
   SOptions options;
   const std::string_view command = argv[1];
-  if (command == "produce") {
+  if (command == "format") {
+    options.command = ECommand::Format;
+  } else if (command == "produce") {
     options.command = ECommand::Produce;
   } else if (command == "consume") {
     options.command = ECommand::Consume;
@@ -113,6 +115,8 @@ SOptions ParseArguments(int argc, char** argv) {
           static_cast< char >(std::tolower(static_cast< unsigned char >(format.front())));
       if (value == "RetroAncs")
         options.documentType = "retro_ancs";
+      else if (value == "RetroAncsPart")
+        options.documentType = "retro_ancs_part";
       else if (value == "RetroCinf")
         options.documentType = "retro_cinf";
       else if (value == "RetroCskr")
@@ -193,6 +197,8 @@ void ConvertFile(const SOptions& options) {
       std::ranges::transform(type, type.begin(),
                              [](unsigned char c) { return char(std::tolower(c)); });
       retro::Require(type == doc.mTypeName, "native output type differs from source document");
+      if (doc.mTypeName == "retro_ancs")
+        retro::ExpandAncs(doc, options.projectRoot);
       auto bytes = retro::CookPrimeAsset(doc);
       output.write(reinterpret_cast< const char* >(bytes.data()), bytes.size());
     }
@@ -201,7 +207,9 @@ void ConvertFile(const SOptions& options) {
     fs::create_hard_link(stagedPath, options.outputPath);
     return;
   }
-  if (options.command == ECommand::Produce) {
+  if (options.command == ECommand::Format) {
+    retro::FormatChirm(options.inputPath, output);
+  } else if (options.command == ECommand::Produce) {
     auto binary = retro::Consume(options.inputPath, options.projectRoot);
     athena::io::VectorWriter writer;
     if (!binary.Export(writer, binaryOptions) || writer.hasError()) {
@@ -229,12 +237,11 @@ void ConvertFile(const SOptions& options) {
           std::visit([](const auto& id) { return retro::MakeValue(id); }, *options.identity);
       if (retro::IsPrimeDocument(document.mTypeName)) {
         auto& props = document.mSections[0].mProperties;
-        auto existing = std::ranges::find(props, "resourceIdentity",
-                                          &retro::Document::PropertyStatement::mName);
-        if (existing == props.end())
-          props.push_back({"resourceIdentity", value, {}});
-        else
-          existing->mValue = value;
+        std::erase_if(props, [](const auto& field) {
+          return field.mName == "assetID" || field.mName == "resourceIdentity";
+        });
+        if (std::holds_alternative< u32 >(*options.identity))
+          props.push_back({"assetID", value, {}});
       } else if (document.mTypeName == "chirp_model") {
         auto* section = document.FindSection("userdata");
         retro::Tuple* members = nullptr;
@@ -289,6 +296,7 @@ int main(int argc, char** argv) {
       if (argc < 4)
         throw std::invalid_argument(
             "usage: retro-chirp uncook-paks OUTPUT_PROJECT INPUT.pak... [--name-map JSON]");
+      fs::path materialCatalog;
       std::vector< fs::path > paks;
       std::optional< retro::CResourceNames > names;
       if (single)
@@ -298,11 +306,24 @@ int main(int argc, char** argv) {
           if (names || ++i == argc)
             throw std::invalid_argument("expected one name map");
           names.emplace(argv[i]);
+        } else if (std::string_view(argv[i]) == "--material-names") {
+          if (!materialCatalog.empty() || ++i == argc)
+            throw std::invalid_argument("expected one material name catalog");
+          materialCatalog = argv[i];
         } else
           paks.emplace_back(argv[i]);
       }
+      if (materialCatalog.empty()) {
+        std::error_code ec;
+        auto exe = fs::read_symlink("/proc/self/exe", ec);
+        if (ec)
+          exe = fs::absolute(argv[0]);
+        materialCatalog = exe.parent_path() / "data" / "prime1-material-names.json";
+        if (!fs::exists(materialCatalog))
+          materialCatalog = exe.parent_path().parent_path() / "data" / "prime1-material-names.json";
+      }
       retro::ExportPrimePaks(std::move(paks), fs::absolute(argv[2]), names ? &*names : nullptr,
-                             rootAsset);
+                             rootAsset, materialCatalog);
       return 0;
     }
     const SOptions options = ParseArguments(argc, argv);

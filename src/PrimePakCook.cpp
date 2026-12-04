@@ -25,9 +25,30 @@ class CPakCook {
   std::map< SObjectTag, std::vector< u8 > > m_payloads;
   std::map< SObjectTag, std::string > m_paths;
 
+  std::map< SObjectTag, std::string > m_index;
+  void ReadIndex(const std::string& path) {
+    Require(path.starts_with("$/"), "expected project-relative resource index");
+    auto doc = ReadProjectDocument(ResolveProjectPath(m_root, path), m_root);
+    Require(doc.mTypeName == "retro_resource_paths" && doc.mSections.size() == 1 &&
+                doc.mSections[0].mName == "resources",
+            "invalid resource path index");
+    for (const auto& row : doc.mSections[0].mRows) {
+      auto& f = row.mFields;
+      Require(f.size() == 3, "invalid resource path entry");
+      auto tag = ReadReference(MakeTuple(AsString(f[0]), f[1]));
+      auto file = AsString(f[2]);
+      Require(file.starts_with("$/") && file.ends_with(".chirm"), "invalid indexed document");
+      Require(m_index.emplace(tag, file).second, "duplicate indexed resource ID");
+    }
+  }
   void Collect(const Value& ref) {
     auto tag = ReadReference(ref);
-    const auto& document = AsString(AsTuple(ref)[2]);
+    auto resource = ParseTypedReference(ref);
+    auto document = resource.document;
+    if (std::holds_alternative< u32 >(resource.identity)) {
+      if (auto i = m_index.find(tag); i != m_index.end())
+        document = i->second;
+    }
     auto [it, created] = m_paths.emplace(tag, document);
     Require(created || it->second == document, "conflicting documents for one cooked identity");
     if (!created)
@@ -55,6 +76,8 @@ class CPakCook {
         c = std::tolower(static_cast< unsigned char >(c));
       Require(child.mTypeName == expected && IsPrimeDocument(expected),
               "no Prime cooker for " + tag.type.toString());
+      if (child.mTypeName == "retro_ancs")
+        ExpandAncs(child, m_root);
       bytes = CookPrimeAsset(child, [&](const Value& ref) { Collect(ref); });
     }
     auto [stored, inserted] = m_payloads.try_emplace(tag, std::move(bytes));
@@ -69,8 +92,12 @@ public:
                 pak.mSections.size() == 1,
             "expected retro_pak");
     auto& named = pak.mSections[0];
-    Require(named.mName == "named_resources" && named.mProperties.empty(),
+    Require(named.mName == "named_resources" && named.mProperties.size() <= 1,
             "expected named_resources section");
+    if (!named.mProperties.empty()) {
+      Require(named.mProperties[0].mName == "resourcePaths", "invalid PAK property");
+      ReadIndex(AsString(named.mProperties[0].mValue));
+    }
     Require(named.mCounts.size() == 1 &&
                 named.mCounts.front().mValue == static_cast< s64 >(named.mRows.size()),
             "invalid PAK name count");
@@ -129,6 +156,8 @@ public:
 } // namespace
 void CookPrimePak(const Document& doc, const fs::path& root,
                   const std::optional< fs::path >& animations, std::ostream& out) {
-  CPakCook(root, animations).Cook(doc, out);
+  auto typed = doc;
+  ConvertMixedLinks(typed, false);
+  CPakCook(root, animations).Cook(typed, out);
 }
 } // namespace retro

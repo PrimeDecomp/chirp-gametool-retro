@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "chirp_retro"
-version = "0.2.1"
+version = "0.2.3"
 name = "Retro CHIRM Materials"
 tagline = "Restore Retro materials and lightmap bindings on CHIRM models"
 maintainer = "PrimeDecomp contributors"

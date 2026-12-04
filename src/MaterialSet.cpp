@@ -20,11 +20,16 @@ Fields ReadFields(const Document& doc, std::initializer_list< std::string_view >
               doc.mUserData.front().mChildren.empty(),
           "expected a single @retro block");
   Fields fields;
-  for (const auto& field : doc.mUserData.front().mFields)
-    Require(std::find(names.begin(), names.end(), field.mName) != names.end() &&
+  for (const auto& field : doc.mUserData.front().mFields) {
+    const bool displayName = doc.mTypeName == "retro_material" && field.mName == "name";
+    if (displayName)
+      Require(!AsString(field.mValue).empty(), "empty material name");
+    Require((displayName || std::find(names.begin(), names.end(), field.mName) != names.end()) &&
                 fields.emplace(field.mName, &field.mValue).second,
             "unexpected or duplicate material field");
-  Require(fields.size() == names.size(), "missing Retro material field");
+  }
+  for (auto required : names)
+    Require(fields.contains(required), "missing Retro material field");
   return fields;
 }
 
@@ -249,13 +254,20 @@ std::shared_ptr< const SMaterialBinding > ReadBinding(const Document& input, con
   return pools.materials.Intern(Render(identity), std::move(result));
 }
 
-MaterialSet ResolveSet(const Document& doc, const fs::path& root, SAssetPools& pools) {
+MaterialSet ResolveSet(const Document& doc, const fs::path& root, SAssetPools& pools,
+                       std::vector< std::string >* labels = nullptr) {
   Require(doc.mTypeName == "retro_material_set", "expected retro_material_set");
   auto fields = ReadFields(doc, {"materials"});
   MaterialSet set;
   for (const auto& entry : AsTuple(*fields.at("materials"))) {
     const auto path = ResolveProjectPath(root, ProjectReference(entry));
-    set.push_back(ReadBinding(ReadProjectDocument(path, root), root, pools));
+    auto material = ReadProjectDocument(path, root);
+    set.push_back(ReadBinding(material, root, pools));
+    if (labels) {
+      const auto& fields = material.mUserData.front().mFields;
+      auto name = std::ranges::find(fields, "name", &Document::PropertyStatement::mName);
+      labels->push_back(name == fields.end() ? path.stem().string() : AsString(name->mValue));
+    }
   }
   return set;
 }
@@ -382,9 +394,10 @@ void UnpackModelMaterialSets(Document& document) {
   }
 }
 
-MaterialSet LoadMaterialSet(const fs::path& path, const fs::path& projectRoot, SAssetPools& pools) {
+MaterialSet LoadMaterialSet(const fs::path& path, const fs::path& projectRoot, SAssetPools& pools,
+                            std::vector< std::string >* labels) {
   auto root = fs::canonical(projectRoot);
-  return ResolveSet(ReadProjectDocument(path, root), root, pools);
+  return ResolveSet(ReadProjectDocument(path, root), root, pools, labels);
 }
 
 bool IsMaterialExtension(std::string_view type) {

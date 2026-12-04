@@ -1,3 +1,4 @@
+#include "DocumentFields.hpp"
 #include "MaterialSet.hpp"
 #include "PrimeProject.hpp"
 #include "RetroTexture.hpp"
@@ -80,10 +81,7 @@ void ValidateIntegerTokens(const std::vector< chirp::text::ChirpTextToken >& tok
   }
 }
 
-Document LoadDocument(const fs::path& path, const fs::path& root,
-                      std::set< fs::path >& activeIncludes) {
-  auto sourcePath = fs::canonical(path);
-  Require(activeIncludes.insert(sourcePath).second, "cyclic CHIRM include");
+Document ParseSource(const fs::path& sourcePath, bool preserveComments = false) {
   std::ifstream in(sourcePath, std::ios::binary);
   Require(bool(in), "cannot open CHIRM");
   std::string input{std::istreambuf_iterator< char >(in), {}};
@@ -93,13 +91,43 @@ Document LoadDocument(const fs::path& path, const fs::path& root,
   ThrowOnErrors(errors);
   ValidateIntegerTokens(tokens);
 
+  // The syntax reader skips comments inside namespace blocks. Keep user notes
+  // when formatting, including notes on extension fields unknown to this tool.
+  std::vector< Document::Comment > notes;
+  if (preserveComments)
+    for (const auto& token : tokens)
+      if (token.mKind == chirp::text::ChirpTextTokenKind::Hash)
+        notes.push_back({token.mText, token.mSpan});
   chirp::text::ChirpTextParser parser(std::move(tokens));
   auto document = parser.Parse(errors);
   ThrowOnErrors(errors);
+  if (preserveComments)
+    for (const auto& note : notes)
+      for (const auto& block : document.mUserData)
+        if (note.mSpan.mBegin.mLine >= block.mSpan.mBegin.mLine &&
+            note.mSpan.mEnd.mLine <= block.mSpan.mEnd.mLine) {
+          const auto colon = note.mText.find(": ");
+          auto name = std::string_view(note.mText).substr(0, colon);
+          if (name.starts_with(" "))
+            name.remove_prefix(1);
+          auto guide = kFieldGuide.find(name);
+          if (guide == kFieldGuide.end() || colon == note.mText.npos ||
+              note.mText.substr(colon + 2) != guide->second)
+            document.mComments.push_back(note);
+          break;
+        }
+  return document;
+}
+
+Document LoadDocument(const fs::path& path, const fs::path& root,
+                      std::set< fs::path >& activeIncludes) {
+  auto sourcePath = fs::canonical(path);
+  Require(activeIncludes.insert(sourcePath).second, "cyclic CHIRM include");
+  auto document = ParseSource(sourcePath);
   if (document.mTypeName == "retro_texture") {
     ReadTextureReferences(document);
-  } else if (document.mTypeName != "retro_pak" && !IsPrimeDocument(document.mTypeName) &&
-             !IsMaterialExtension(document.mTypeName)) {
+  } else if (document.mTypeName != "retro_resource_paths" && document.mTypeName != "retro_pak" &&
+             !IsPrimeDocument(document.mTypeName) && !IsMaterialExtension(document.mTypeName)) {
     if (document.mTypeName == "chirp_model")
       PackModelMaterialSets(document);
     ValidateDocument(document);
@@ -252,6 +280,19 @@ gx::ChirpTexture TextureFromDocument(const Document& doc, const fs::path& root) 
 
 } // namespace
 
+void FormatChirm(const fs::path& path, std::ostream& output) {
+  if (!fs::file_size(path))
+    return;
+  auto doc = ParseSource(path, true);
+  ConvertMixedLinks(doc, true);
+  if (IsPrimeDocument(doc.mTypeName) && doc.mTypeName != "retro_dgrp")
+    for (auto& section : doc.mSections)
+      for (auto& row : section.mRows)
+        for (auto& value : row.mFields)
+          NormalizePartLinks(value);
+  WriteDocument(output, doc);
+}
+
 Document ReadProjectDocument(const fs::path& path, const fs::path& root) {
   std::set< fs::path > active;
   return LoadDocument(path, root, active);
@@ -386,6 +427,7 @@ Document BuildDocument(binary::ChirpBinary& binaryFile, const fs::path& root,
 
 CDocumentFactory RegisterRetroDocuments() {
   CDocumentFactory factory;
+  factory.RegisterDocument("retro_ancs_part", {chirp::FourCC("RPRT")}, {}, DecodePrime);
   factory.RegisterDocument("retro_ancs", {chirp::FourCC("RACS")}, {}, DecodePrime);
   factory.RegisterDocument("retro_evnt", {chirp::FourCC("REVT")}, {}, DecodePrime);
   factory.RegisterDocument("retro_cinf", {chirp::FourCC("RCIN")}, {}, DecodePrime);

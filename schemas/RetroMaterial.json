@@ -3,6 +3,7 @@
   "title": "RetroMaterial",
   "type": "object",
   "properties": {
+    "name": { "type": "string", "minLength": 1 },
     "TEV": {
       "$ref": "RetroTypes.json#/$defs/chirmPath"
     },

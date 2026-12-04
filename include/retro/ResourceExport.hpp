@@ -29,14 +29,18 @@ public:
   using Loader = std::function< std::vector< u8 >(const SObjectTag&) >;
   explicit CResourceExportPool(Hash hash = ResourceHash) : m_hash(hash) {}
   SChildReference Resolve(const SObjectTag& tag, const Loader& load, const CResourceNames* names,
-                          std::optional< std::string > namedDocument = {});
+                          std::optional< std::string > namedDocument = {},
+                          bool (*isEmpty)(const SObjectTag&, std::span< const u8 >) = nullptr,
+                          std::function< std::vector< u8 >() > reopen = {});
 
 private:
   struct SEntry {
-    std::vector< u8 > bytes;
+    std::function< std::vector< u8 >() > read;
+    size_t size;
     std::string document;
   };
   Hash m_hash;
+  std::map< SObjectTag, std::vector< SEntry > > m_byIdentity;
   std::map< std::pair< chirp::FourCC, u64 >, std::vector< SEntry > > m_content;
   std::set< std::string > m_paths;
 };

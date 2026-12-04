@@ -37,26 +37,37 @@ SChildReference DescribePrimeReference(const SObjectTag& tag, const CResourceNam
   return {identity, path};
 }
 
-SChildReference CResourceExportPool::Resolve(const SObjectTag& tag, const Loader& load,
-                                             const CResourceNames* names,
-                                             std::optional< std::string > namedDocument) {
+SChildReference
+CResourceExportPool::Resolve(const SObjectTag& tag, const Loader& load, const CResourceNames* names,
+                             std::optional< std::string > namedDocument,
+                             bool (*isEmpty)(const SObjectTag&, std::span< const u8 >),
+                             std::function< std::vector< u8 >() > reopen) {
   auto [identity, path] = DescribePrimeReference(tag, names);
   if (namedDocument && std::holds_alternative< u32 >(identity))
     path = *namedDocument;
   auto bytes = load(tag);
-  auto& bucket = m_content[{tag.type, m_hash(bytes)}];
-  auto match = std::ranges::find(bucket, bytes, &SEntry::bytes);
-  if (match == bucket.end()) {
-    if (m_paths.contains(path)) {
-      const auto base = path.substr(0, path.size() - 6);
-      path = std::format("{}-{:016X}.chirm", base, m_hash(bytes));
-      for (size_t i = 1; m_paths.contains(path); ++i)
-        path = std::format("{}-{:016X}-{}.chirm", base, m_hash(bytes), i);
-    }
-    m_paths.insert(path);
-    bucket.push_back({std::move(bytes), path});
-  } else
-    path = match->document;
+  bool canonical = std::holds_alternative< std::string >(identity);
+  bool independent = canonical || bytes.empty() || (isEmpty && isEmpty(tag, bytes));
+  // Canonically named and empty resources can be reused only as the same logical asset.
+  u64 hash = independent ? 0 : m_hash(bytes);
+  auto& bucket = independent ? m_byIdentity[tag] : m_content[{tag.type, hash}];
+  for (const auto& entry : bucket)
+    if (entry.size == bytes.size() && entry.read() == bytes)
+      return {identity, entry.document};
+  if (m_paths.contains(path)) {
+    if (canonical)
+      throw std::runtime_error("inconsistent native contents at canonical path " + path);
+    const auto base = path.substr(0, path.size() - 6);
+    const auto suffix = independent ? std::format("{:08X}", tag.id) : std::format("{:016X}", hash);
+    path = std::format("{}-{}.chirm", base, suffix);
+    for (size_t i = 1; m_paths.contains(path); ++i)
+      path = std::format("{}-{}-{}.chirm", base, suffix, i);
+  }
+  m_paths.insert(path);
+  auto size = bytes.size();
+  if (!reopen)
+    reopen = [snapshot = std::move(bytes)] { return snapshot; };
+  bucket.push_back({std::move(reopen), size, path});
   return {identity, path};
 }
 } // namespace retro
