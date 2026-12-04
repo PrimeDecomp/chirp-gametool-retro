@@ -172,14 +172,61 @@ struct SHalfEdge {
   size_t surface;
   Endpoint from, to, opposite;
   u16 fromIndex, toIndex;
+  const binary::ChirpBinaryVertex *fromCorner, *toCorner;
 };
+bool SpatiallyCompatible(const SCookedModel& model, const SHalfEdge& a, const SHalfEdge& b,
+                         binary::ChirpBinaryVat& vat, Meshes& meshes) {
+  const auto& first = model.surfaces[a.surface].mrea;
+  const auto& second = model.surfaces[b.surface].mrea;
+  if (!first || !second)
+    return first.has_value() == second.has_value();
+  if (!model.spatialIndex)
+    return first->worldModel == second->worldModel;
+  const auto& index = *model.spatialIndex;
+  if (index.RenderGroup(*first) == index.RenderGroup(*second))
+    return true;
+  // Cross a cooked model/group boundary only for static geometry in a common coordinate space.
+  if (!model.rigid || model.binary.HasSectionType(kSkin))
+    return false;
+  const auto lightmaps = model.surfaces[a.surface].lightmapChannels;
+  if (lightmaps != model.surfaces[b.surface].lightmapChannels)
+    return false;
+  for (const auto& [attr, type] : meshes[a.surface]->GetEnabledAttributes()) {
+    if (attr < Attr::Position)
+      return false;
+    const bool uv = attr >= Attr::TexCoord0 && attr <= Attr::TexCoord7;
+    if (!uv && attr != Attr::Normal)
+      continue;
+    if (uv && (lightmaps & (1u << (unsigned(attr) - unsigned(Attr::TexCoord0)))))
+      continue;
+    auto* array = vat.GetVertexAttribute(attr);
+    Require(array, "missing MREA vertex array");
+    auto agrees = [&](const auto& left, const auto& right) {
+      const auto& p = array->GetData().at(left.at(attr));
+      const auto& q = array->GetData().at(right.at(attr));
+      for (unsigned c = 0; c < (uv ? 2 : 3); ++c)
+        if (p[c] != q[c])
+          return false;
+      return true;
+    };
+    if (!agrees(*a.fromCorner, *b.toCorner) || !agrees(*a.toCorner, *b.fromCorner))
+      return false;
+  }
+  auto& positions = vat.GetVertexAttribute(Attr::Position)->GetData();
+  math::ChirpVector3 midpoint;
+  for (unsigned i = 0; i < 3; ++i)
+    midpoint[i] = std::midpoint(positions[a.fromIndex][i], positions[a.toIndex][i]);
+  return index.SupportsJoin(*first, *second, midpoint);
+}
+
 struct SEdgeUses {
   SHalfEdge first{}, second{};
   size_t count = 0;
 };
 
-void FindJoins(const SCookedModel& model, Meshes& meshes, const std::vector< size_t >& keys,
-               CComponents& groups, std::vector< std::array< size_t, 3 > >& welds) {
+void FindJoins(const SCookedModel& model, Meshes& meshes, binary::ChirpBinaryVat& vat,
+               const std::vector< size_t >& keys, CComponents& groups,
+               std::vector< std::array< size_t, 3 > >& welds) {
   std::vector< size_t > counts;
   for (const auto& mesh : meshes)
     counts.push_back(mesh->GetPrimitives().size());
@@ -207,7 +254,9 @@ void FindJoins(const SCookedModel& model, Meshes& meshes, const std::vector< siz
                          endpoints[k],
                          endpoints[(j + 2) % 3],
                          tri[j].at(Attr::Position),
-                         tri[k].at(Attr::Position)};
+                         tri[k].at(Attr::Position),
+                         &tri[j],
+                         &tri[k]};
           if (use.count == 0)
             use.first = edge;
           if (use.count == 1)
@@ -220,7 +269,8 @@ void FindJoins(const SCookedModel& model, Meshes& meshes, const std::vector< siz
     const auto& a = use.first;
     const auto& b = use.second;
     if (use.count != 2 || a.surface == b.surface || a.from != b.to || a.to != b.from ||
-        a.opposite == b.opposite || !Compatible(model, a.surface, b.surface, meshes))
+        a.opposite == b.opposite || !Compatible(model, a.surface, b.surface, meshes) ||
+        !SpatiallyCompatible(model, a, b, vat, meshes))
       continue;
     auto left = groups.Find(a.surface), right = groups.Find(b.surface);
     if (left != right) {
@@ -269,7 +319,13 @@ binary::ChirpBinary UncookModel(SCookedModel model) {
   auto keys = PositionKeys(*positions, skin, model.rigid);
   CComponents groups(meshes.size());
   std::vector< std::array< size_t, 3 > > joins;
-  FindJoins(model, meshes, keys, groups, joins);
+  for (const auto& surface : model.surfaces) {
+    if (model.spatialIndex) {
+      Require(surface.mrea.has_value(), "missing world model source in MREA geometry");
+      model.spatialIndex->RenderGroup(*surface.mrea);
+    }
+  }
+  FindJoins(model, meshes, *vat, keys, groups, joins);
   // One position ID can occur in several unrelated draw spaces.
   std::map< std::pair< size_t, size_t >, size_t > aliases;
   auto positionRoot = [&](size_t group, size_t index) {
@@ -325,6 +381,12 @@ binary::ChirpBinary UncookModel(SCookedModel model) {
     Field(record, "mesh").Set(s64(destinations[group]));
     Field(record, "firstPrimitive").Set(s64(first));
     Field(record, "primitiveCount").Set(s64(count));
+    if (info.mrea) {
+      Field(record, "worldModel").Set(s64(info.mrea->worldModel));
+      Field(record, "worldSurface").Set(s64(info.mrea->surface));
+      if (model.spatialIndex && model.spatialIndex->HasSurfaceGroups())
+        Field(record, "surfaceGroup").Set(s64(model.spatialIndex->RenderGroup(*info.mrea)));
+    }
     Field(record, "materialIndex").Set(s64(info.materialIndex));
     Field(record, "lightmapChannels").Set(s64(info.lightmapChannels));
   }

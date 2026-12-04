@@ -103,7 +103,36 @@ for name in ("Model", "World"):
     mesh.polygons[0].material_index = 1
     mesh.uv_layers["TexCoord0"].data[0].uv = (.875,.625)
     model.export_model(destination, restored.objects, restored)
+    if name == "World":
+        records = chirp_retro.provider.surface_records(model.parse_model(destination.read_text()))
+        assert [(r["worldModel"],r["worldSurface"],r["surfaceGroup"]) for r in records.values()] == [(0,0,0),(1,0,1)]
     edited = model.import_model(destination).objects[0].data
     assert all(edited.materials[p.material_index]["chirm_binding"] == "1" for p in edited.polygons)
     assert tuple(edited.uv_layers["TexCoord0"].data[0].uv) == (.875,.625)
 print("CMDL and MREA fixtures passed the lightmap render and CHIRM round trip")
+
+# One restored row spans worlds 0 and 1. A second row still belongs to world 1,
+# and a third world uses the same geometry and materials without a verified join.
+world_path = project / "World.chirm"
+source = world_path.read_text()
+doc = model.parse_model(source)
+row, = model.rows(doc, "meshes")
+user = dict(model.rows(doc, "userdata"))
+retro = dict(user["retro"])
+records = dict(retro["surfaceRanges"])
+for mesh_index, world in ((1, 2), (2, 1)):
+    records[str(mesh_index + 1)] = list(dict(
+        dict(records["0"]), mesh=mesh_index, firstPrimitive=0, primitiveCount=len(row[5]),
+        worldModel=world, worldSurface=1, surfaceGroup=world).items())
+retro["surfaceRanges"] = list(records.items())
+user["retro"] = list(retro.items())
+multi = project / "WorldModels.chirm"
+multi.write_text(model.write_sections(source, doc, {"meshes": [row, row, row], "userdata": list(user.items())}))
+area = model.import_model(multi)
+assert sorted(list(obj["chirm_meshes"]) for obj in area.objects) == [[0, 2], [1]]
+out = project / "WorldModels-round.chirm"
+model.export_model(out, area.objects, area)
+again = model.import_model(out)
+assert sorted(list(obj["chirm_meshes"]) for obj in again.objects) == [[0, 2], [1]]
+original = chirp_retro.provider.surface_records(model.parse_model(multi.read_text()))
+assert chirp_retro.provider.surface_records(model.parse_model(out.read_text())) == original

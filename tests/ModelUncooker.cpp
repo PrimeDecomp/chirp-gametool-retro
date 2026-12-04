@@ -6,6 +6,7 @@
 #include "libchirp/section/ChirpBinarySkin.hpp"
 #include "libchirp/section/ChirpBinaryVat.hpp"
 
+#include <bit>
 #include <fstream>
 #include <stdexcept>
 
@@ -60,10 +61,99 @@ retro::SCookedModel Panel(bool world) {
   return result;
 }
 
+void Short(std::vector< u8 >& bytes, u16 value) {
+  bytes.push_back(u8(value >> 8));
+  bytes.push_back(u8(value));
+}
+void Word(std::vector< u8 >& bytes, u32 value) {
+  Short(bytes, u16(value >> 16));
+  Short(bytes, u16(value));
+}
+void Bounds(std::vector< u8 >& bytes, float minX = 0, float maxX = 1) {
+  for (float v : {minX, 0.f, 0.f, maxX, 1.f, 1.f})
+    Word(bytes, std::bit_cast< u32 >(v));
+}
+std::vector< u8 > Octree(u32 upperMask) {
+  std::vector< u8 > bytes{'A', 'R', 'O', 'T'};
+  for (u32 v : {1u, 3u, 2u, 3u})
+    Word(bytes, v);
+  Bounds(bytes);
+  bytes.resize(64);
+  // Both groups at the root. One group per leaf on either side of X = 0.5.
+  for (u32 v : {3u, 1u, upperMask, 0u, 8u, 12u})
+    Word(bytes, v);
+  for (u16 v : {0, 1, 1, 2, 1, 0, 2, 0})
+    Short(bytes, v);
+  return bytes;
+}
+retro::CMreaSpatialIndex WorldIndex(bool echoes, u32 upperMask = 2, bool differentFlags = false,
+                                    bool disjointBounds = false) {
+  const std::array< u32, 2 > flags{1, differentFlags ? 2u : 1u};
+  const auto tree = Octree(upperMask);
+  if (!echoes)
+    return retro::CMreaSpatialIndex::ReadPrime(tree, flags);
+  std::vector< u8 > boxes;
+  Word(boxes, 3);
+  Bounds(boxes);
+  for (u16 v : {65535, 65535, 1, 65535})
+    Short(boxes, v);
+  for (u16 i = 0; i < 2; ++i) {
+    Bounds(boxes, i && disjointBounds ? .75f : 0.f, 1.f);
+    for (u16 v : std::array< u16, 4 >{i, 0, 65535, i ? u16(65535) : u16(2)})
+      Short(boxes, v);
+  }
+  const std::array< u8, 6 > ids0{0, 1, 0, 0, 0, 0}, ids1{0, 1, 0, 0, 0, 1},
+      lookup{0, 1, 0, 1, 0, 0};
+  const std::array< retro::SMreaGroupTables, 2 > tables{{{ids0, lookup}, {ids1, lookup}}};
+  return retro::CMreaSpatialIndex::ReadEchoes(tree, flags, tables, boxes);
+}
+void CheckWorldJoins() {
+  auto area = [](retro::CMreaSpatialIndex index) {
+    auto model = Panel(true);
+    model.surfaces[0].mrea = retro::SMreaSurface{0, 0};
+    model.surfaces[1].mrea = retro::SMreaSurface{1, 0};
+    model.spatialIndex = std::move(index);
+    return model;
+  };
+  auto count = [](retro::SCookedModel model) {
+    auto result = retro::UncookModel(std::move(model));
+    return result.GetSection< binary::ChirpBinaryGeo >(kGeometry)->GetMeshes().size();
+  };
+  for (bool echoes : {false, true}) {
+    auto index = WorldIndex(echoes);
+    Check(!index.SupportsJoin({0, 0}, {1, 0}, {.25f, .5f, 0}),
+          "parent-node membership used as proof");
+    Check(count(area(std::move(index))) == 1, "missed split on a shared leaf boundary");
+    Check(count(area(WorldIndex(echoes, 0))) == 2, "merged without leaf membership");
+    Check(count(area(WorldIndex(echoes, 2, true))) == 2, "merged different visor flags");
+    auto separated = area(WorldIndex(echoes));
+    auto& positions = separated.binary.GetSection< binary::ChirpBinaryVat >(kAttributes)
+                          ->GetVertexAttribute(Attr::Position)
+                          ->GetData();
+    // Same materials, bounds and octree memberships; no pair of vertices touches.
+    for (size_t i = 3; i < 6; ++i)
+      positions[i][0] += 0.000001f;
+    Check(count(std::move(separated)) == 2, "merged world models across a physical gap");
+    auto model = area(WorldIndex(echoes));
+    model.binary.GetSection< binary::ChirpBinaryGeo >(kGeometry)
+        ->GetMeshes()[1]
+        ->GetPrimitives()[0][0][0][Attr::TexCoord1] = 1;
+    Check(count(std::move(model)) == 2, "merged across incompatible diffuse UVs");
+  }
+  Check(count(area(WorldIndex(true, 2, false, true))) == 2, "ignored surface group bounds");
+}
 void WritePanel(const fs::path& root, bool world) {
   chirp::FourCC type(world ? "MREA" : "CMDL");
   retro::CResourceDecoders decoders;
-  decoders.RegisterModel(type, [world](const auto&, auto, const auto&) { return Panel(world); });
+  decoders.RegisterModel(type, [world](const auto&, auto, const auto&) {
+    auto panel = Panel(world);
+    if (world) {
+      panel.surfaces[0].mrea = retro::SMreaSurface{0, 0};
+      panel.surfaces[1].mrea = retro::SMreaSurface{1, 0};
+      panel.spatialIndex = WorldIndex(true);
+    }
+    return panel;
+  });
   auto value = (*decoders.Find(type))({type, 1}, {}, {});
   auto model = std::any_cast< std::shared_ptr< binary::ChirpBinary > >(value);
   auto& meshes = model->GetSection< binary::ChirpBinaryGeo >(kGeometry)->GetMeshes();
@@ -89,6 +179,7 @@ int main(int argc, char** argv) {
   if (argc != 2)
     return 2;
   fs::create_directories(argv[1]);
+  CheckWorldJoins();
   WritePanel(argv[1], false);
   WritePanel(argv[1], true);
   auto checkSplit = [](retro::SCookedModel model) {
@@ -96,6 +187,20 @@ int main(int argc, char** argv) {
     Check(result.GetSection< binary::ChirpBinaryGeo >(kGeometry)->GetMeshes().size() == 2,
           "joined incompatible surfaces");
   };
+  for (bool rigid : {false, true}) {
+    auto separated = Panel(rigid);
+    auto& positions = separated.binary.GetSection< binary::ChirpBinaryVat >(kAttributes)
+                          ->GetVertexAttribute(Attr::Position)
+                          ->GetData();
+    for (size_t i = 3; i < 6; ++i)
+      positions[i][2] = 0.000001f;
+    checkSplit(std::move(separated));
+    auto pointContact = Panel(rigid);
+    pointContact.binary.GetSection< binary::ChirpBinaryVat >(kAttributes)
+        ->GetVertexAttribute(Attr::Position)
+        ->GetData()[4][2] = 0.25f;
+    checkSplit(std::move(pointContact));
+  }
   auto material = Panel(true);
   material.baseMaterials[1][1]++;
   checkSplit(std::move(material));

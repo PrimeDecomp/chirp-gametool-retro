@@ -1,6 +1,7 @@
 #pragma once
 
 #include "libchirp/ChirpBinary.hpp"
+#include "retro/MreaSpatialIndex.hpp"
 
 #include <array>
 #include <optional>
@@ -14,6 +15,8 @@ struct SCookedSurface {
   u8 packedChannels = 0;
   // Different objects or local matrix palettes must have different spaces.
   std::optional< u32 > drawSpace;
+  // Cooked model and local surface ordinals, independent of the coordinate space.
+  std::optional< SMreaSurface > mrea;
 };
 
 struct SCookedModel {
@@ -27,6 +30,8 @@ struct SCookedModel {
   unsigned lightmapFractionalBits = 15;
   // Set only for a rigid model. A supplied CSKN takes precedence.
   bool rigid = false;
+  // Title decoders rebase surface indices into one set of area-space attribute arrays.
+  std::optional< CMreaSpatialIndex > spatialIndex;
 };
 
 // Produces CHIRB-ready geometry with the original material and UV bindings in CUSR.

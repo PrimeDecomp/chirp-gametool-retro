@@ -52,6 +52,7 @@ add_library(chirp_retro STATIC
   src/Document.cpp
   src/DocumentFactory.cpp
   src/Geometry.cpp
+  src/MreaSpatialIndex.cpp
   src/ModelUncooker.cpp
   src/RetroTexture.cpp
   src/TextureMip.cpp

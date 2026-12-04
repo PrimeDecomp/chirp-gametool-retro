@@ -38,6 +38,7 @@ def index_records(doc):
 class ModelMaterials:
     def __init__(self, doc, root):
         self.root = root
+        self.doc = doc
         self.ranges = index_records(doc)
         self.images = {}
         self.masks = {}
@@ -48,6 +49,39 @@ class ModelMaterials:
             self.masks[slot] = self.masks.get(slot, 0) | record["lightmapChannels"]
             if record["lightmapChannels"] and self.samples is None:
                 raise ValueError(f"Surface uses a lightmap but material set for slot {slot} is missing")
+
+    def model_groups(self, name):
+        records = surface_records(self.doc)
+        if not any("worldModel" in record for record in records.values()):
+            return None
+        # Each output row is one connected component from the native uncooker.
+        # A row spanning two world models is evidence of a verified shared edge.
+        worlds_by_row = [set() for _ in base.rows(self.doc, "meshes")]
+        for record in records.values():
+            if "worldModel" not in record:
+                raise ValueError("Missing world model for a Retro surface")
+            worlds_by_row[record["mesh"]].add(record["worldModel"])
+
+        parents = {}
+        def root(world):
+            parents.setdefault(world, world)
+            while parents[world] != world:
+                parents[world] = parents[parents[world]]
+                world = parents[world]
+            return world
+
+        for worlds in worlds_by_row:
+            if not worlds:
+                raise ValueError("Missing world model for a Retro mesh")
+            first = min(worlds)
+            for world in worlds:
+                a, b = root(first), root(world)
+                parents[max(a, b)] = min(a, b)
+        groups = {}
+        for row, worlds in enumerate(worlds_by_row):
+            world = root(min(worlds))
+            groups.setdefault(f"{name}.WorldModel.{world}", []).append(row)
+        return groups
 
     def binding(self, mesh, prim, default):
         if self.ranges:
@@ -115,8 +149,10 @@ def export_ranges(doc, primitives, updates):
         if groups and groups[-1][0] == identity and groups[-1][1]["firstPrimitive"] + groups[-1][1]["primitiveCount"] == prim:
             groups[-1][1]["primitiveCount"] += 1
         else:
-            groups.append((identity, dict(mesh=mesh, firstPrimitive=prim, primitiveCount=1,
-                                          materialIndex=slot, lightmapChannels=mask)))
+            record = dict(old)
+            record.update(mesh=mesh, firstPrimitive=prim, primitiveCount=1,
+                          materialIndex=slot, lightmapChannels=mask)
+            groups.append((identity, record))
     user = dict(base.rows(doc, "userdata"))
     retro = dict(user.get("retro", []))
     # Keep cooked surface IDs across connected components and multi-primitive surfaces.
