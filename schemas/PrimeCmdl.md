@@ -27,6 +27,35 @@ S16.14 truncates each component towards zero. Distinct float normals can pack
 to the same slot and erase a seam from the native display list. In that case
 the packed mesh alone does not identify the original corner weights.
 
+### Recovering corner normals from companion models
+
+`data/prime1-model-companions.json` links six fixed-normal CMDLs to float-normal
+versions of the same mesh or part. `models` identifies each decompressed CMDL by
+asset ID, canonical CHIRM path and SHA-256 through the end of the last declared
+section. `targets` lists zero-based target surfaces and alternative donor links
+in preference order. Each link identifies the source surfaces and the transform
+from donor space to target space. For row vectors, compute
+`p_target = scale * (p_donor * rotation) + translation` and
+`n_target = f32(n_donor * rotation)`.
+
+For example, to recover the Mines crane, use the same name map for uncooking
+that you normally use for Prime assets.
+
+```sh
+retro-chirp uncook-asset Crane metroid5.pak CMDL 8C795329 --name-map mp_resource_names_confirmed.json
+python3 tools/model_companions.py 8C795329 Crane/Recovered.chirm --project-root Crane --pak metroid5.pak
+retro-chirp cook Crane/Recovered.chirm Crane/Recovered.CMDL --project-root Crane
+```
+
+The resulting authoring model links the existing materials and contains editable
+float normals. `--pak` accepts several archives when the donor lives in another
+PAK. With a different project layout, pass `--material-set '$/path/to/Default.chirm'`
+for each variant in order. The reader matches triangles in either winding, checks
+all available correspondences for each reused corner and requires the transformed
+float normal to truncate to the target's exact S16.14 words. A missing or ambiguous
+corner leaves the corresponding packed corner group intact. Recovery uses the
+mesh attributes alone. The native center bytes are read only by the verification.
+
 For surface normals, each triangle contributes its unit face normal. A triangle
 with a repeated vertex contributes zero to the sum and still counts towards
 the average. The cooker accumulates in draw order and normalizes the mean

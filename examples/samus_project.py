@@ -2,6 +2,7 @@
 import argparse
 import itertools
 import json
+import math
 import re
 import struct
 import subprocess
@@ -78,7 +79,7 @@ def format_value(v):
     if isinstance(v, (list, tuple)):
         return '(' + ', '.join(map(format_value, v)) + ')'
     if isinstance(v, float):
-        return format(v, '.9g')
+        return '-0.0' if v == 0.0 and math.copysign(1.0, v) < 0.0 else format(v, '.9g')
     return str(v)
 
 

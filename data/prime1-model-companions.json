@@ -1,0 +1,344 @@
+{
+  "version": 1,
+  "models": {
+    "05BBFEB5": {
+      "source": "$/AnimatedObjects/Overworld/13_burningeffigy/cooked/platonly.cmdl.chirm",
+      "sha256": "96dca2bcbcf2ec40bf7262bb883a25efcdc34690aab7d5fe63d79c2a2f1981a3"
+    },
+    "119683F6": {
+      "source": "$/AnimatedObjects/Overworld/09_monitortower/bridge/cooked/09bridge_bound.cmdl.chirm",
+      "sha256": "7fd5eddbeee1c2ce6a0ceb15d2e5f9af6b0f376c853c472d63ebc15778ea97c4"
+    },
+    "11A5BC8A": {
+      "source": "$/Characters/Samus/item_screen/cooked/item_gravity_split_1.cmdl.chirm",
+      "sha256": "ca5500d6eb35cce427707373ad9d6301c8b73990aba368cdb5d3550782aa21ac"
+    },
+    "1AC15FA2": {
+      "source": "$/Characters/Samus/cooked/variasuit_high_rez_nohelmet_bound.cmdl.chirm",
+      "sha256": "c34c2266941dbd0d7643347cc483ba67f9d424806a18333abdb3ddff1afabbd6"
+    },
+    "1D9C781E": {
+      "source": "$/AnimatedObjects/MinesWorld/01_Crane/cooked/01_Cranestop.cmdl.chirm",
+      "sha256": "40c32ae7110b77a258bdc29eb669379b4f4acec751ab3115cd5324eba0e06f76"
+    },
+    "2782648E": {
+      "source": "$/Characters/Samus/cooked/phazon_suit_high_rez_bound.cmdl.chirm",
+      "sha256": "c809b61f225e1801146a93fe14f156ad4a8e33622adf468ce6d3b9406ca57991"
+    },
+    "5644E7A1": {
+      "source": "$/Characters/Samus/item_screen/cooked/item_phazon_split_1.cmdl.chirm",
+      "sha256": "e4c96afb9cb07bddb22c5c85dc9fce87eb548a60a521446206cf0bc6d1886d0f"
+    },
+    "57F5C930": {
+      "source": "$/Characters/Samus/cooked/gravitysuit_high_rez_bound.cmdl.chirm",
+      "sha256": "9a2211a19dcdb10be1d177071ba5d69da1548c91257d8c158f15572dc3beeff9"
+    },
+    "776C1A96": {
+      "source": "$/Characters/Samus/cooked/variasuit_high_rez_bound.cmdl.chirm",
+      "sha256": "32054c38d94fc8eab47e938af977b024da7149650d38aba9e8f7eb8ab922293f"
+    },
+    "8655AABC": {
+      "source": "$/AnimatedObjects/MinesWorld/01_Crane/cooked/01Crane_bound.cmdl.chirm",
+      "sha256": "9193f85d5e0c4c32e5733484b3fcfe25639c297fdd1bdeaa44561f32303f83de"
+    },
+    "8C795329": {
+      "source": "$/AnimatedObjects/MinesWorld/01_Crane/cooked/01Crane_right.cmdl.chirm",
+      "sha256": "92545ca949f4d9c2a1ba20395441b72dde1683df9ee1b682731419d1253507ff"
+    },
+    "A602C954": {
+      "source": "$/Characters/Samus/item_screen/cooked/item_varia_split_1.cmdl.chirm",
+      "sha256": "dd45aaef5778ae89b9298b9a18e1a8b01f2f3efe9d6549f2d1d0d6ba00ab089b"
+    },
+    "B333E1D7": {
+      "source": "$/Characters/Samus/cooked/phazon_suit_high_rez.cmdl.chirm",
+      "sha256": "7ff10977c9f5cd557a9ce41602088f99e52d05454086accd46a71e80196e51f8"
+    },
+    "B75F41CA": {
+      "source": "$/AnimatedObjects/Overworld/13_burningeffigy/cooked/plat2.cmdl.chirm",
+      "sha256": "9010c6bd3f15f0690891b5775fa85e819d161190f74c6bca34ee65f49b944f65"
+    },
+    "C417B5CD": {
+      "source": "$/AnimatedObjects/Overworld/09_monitortower/bridge/cooked/bridge1.cmdl.chirm",
+      "sha256": "b9d1612bc7a723c062a113e9f893eb28d18cb6fee8cbeda21bc4ae9935c49961"
+    },
+    "D4E36ADC": {
+      "source": "$/AnimatedObjects/Introlevel/scenes/3_holo_elevator/cooked/3_holo_elevator_bound.cmdl.chirm",
+      "sha256": "5f4b57387572f302d4e383926c6e33938588289c5dd8cd3d7901ca5348e13b5b"
+    },
+    "F4D664BB": {
+      "source": "$/AnimatedObjects/Introlevel/scenes/3aElevator/cooked/3_intro_elevator.cmdl.chirm",
+      "sha256": "f90f2f330d7cd1790c3b751738f9965df3364ee962268039912715710708b4af"
+    },
+    "FBF41500": {
+      "source": "$/AnimatedObjects/Overworld/13_burningeffigy/cooked/plat.cmdl.chirm",
+      "sha256": "535af10451faa441d9ceb34b85086dbe3695b17ee8aca687f9e2f65c3da129d1"
+    }
+  },
+  "targets": {
+    "05BBFEB5": [
+      {
+        "surface": 0,
+        "companions": [
+          {
+            "assetID": "B75F41CA",
+            "donorSurfaces": [0],
+            "rotation": [
+              [-1.0, 0, 0],
+              [0, -1.0, 0],
+              [0, 0, 1.0]
+            ],
+            "scale": 1.0000000247129002,
+            "translation": [0, -2.4940145714068427e-07, -8.525713092918016e-07]
+          },
+          {
+            "assetID": "FBF41500",
+            "donorSurfaces": [0],
+            "rotation": [
+              [1.0, 0, 0],
+              [0, 1.0, 0],
+              [0, 0, 1.0]
+            ],
+            "scale": 1.0,
+            "translation": [0, 0, 0]
+          }
+        ]
+      }
+    ],
+    "1D9C781E": [
+      {
+        "surface": 6,
+        "companions": [
+          {
+            "assetID": "8655AABC",
+            "donorSurfaces": [3],
+            "rotation": [
+              [-0.8451533136332333, 0.5345239718242188, 1.6626105627142956e-07],
+              [0.5345239718242085, 0.8451533136332496, -1.0415924915773374e-07],
+              [1.961916981869377e-07, -8.399855368139438e-10, 0.9999999999999808]
+            ],
+            "scale": 3.9999998548037223,
+            "translation": [-64.42745963734782, -45.27060496452172, -3.672159403889097e-06]
+          }
+        ]
+      },
+      {
+        "surface": 16,
+        "companions": [
+          {
+            "assetID": "8655AABC",
+            "donorSurfaces": [11],
+            "rotation": [
+              [-0.461749796397153, 0.8870102172620009, -7.705245333949846e-08],
+              [-0.8870102172618411, -0.46174979639711905, -5.666030818482481e-07],
+              [-5.381616772776795e-07, -1.932825443064794e-07, 0.9999999999998366]
+            ],
+            "scale": 3.9999992888984752,
+            "translation": [-5.983851595682996, 8.460165373693187, 1.0700754786485689e-05]
+          }
+        ]
+      }
+    ],
+    "8C795329": [
+      {
+        "surface": 2,
+        "companions": [
+          {
+            "assetID": "8655AABC",
+            "donorSurfaces": [1],
+            "rotation": [
+              [1.0, 0, 0],
+              [0, 1.0, 0],
+              [0, 0, 1.0]
+            ],
+            "scale": 0.9999999999999999,
+            "translation": [0, 0, 0]
+          }
+        ]
+      },
+      {
+        "surface": 4,
+        "companions": [
+          {
+            "assetID": "8655AABC",
+            "donorSurfaces": [3],
+            "rotation": [
+              [0.9659255774463129, 0.2588199737945197, -1.1048034344726582e-07],
+              [-0.2588199737944597, 0.9659255774462551, 3.9295398901865897e-07],
+              [2.084201307187228e-07, -3.509697891268422e-07, 0.9999999999999167]
+            ],
+            "scale": 0.9999998222646354,
+            "translation": [2.3886889410813565, 1.0027217047723171, -3.900142437174292e-06]
+          }
+        ]
+      },
+      {
+        "surface": 5,
+        "companions": [
+          {
+            "assetID": "8655AABC",
+            "donorSurfaces": [4],
+            "rotation": [
+              [1.0, 0, 0],
+              [0, 1.0, 0],
+              [0, 0, 1.0]
+            ],
+            "scale": 0.9999999999999999,
+            "translation": [0, 0, 0]
+          }
+        ]
+      },
+      {
+        "surface": 7,
+        "companions": [
+          {
+            "assetID": "8655AABC",
+            "donorSurfaces": [6],
+            "rotation": [
+              [1.0, 0, 0],
+              [0, 1.0, 0],
+              [0, 0, 1.0]
+            ],
+            "scale": 0.9999999999999999,
+            "translation": [0, 0, 0]
+          }
+        ]
+      },
+      {
+        "surface": 12,
+        "companions": [
+          {
+            "assetID": "8655AABC",
+            "donorSurfaces": [11],
+            "rotation": [
+              [0.9659255774463129, 0.2588199737945197, -1.1048034344726582e-07],
+              [-0.2588199737944597, 0.9659255774462551, 3.9295398901865897e-07],
+              [2.084201307187228e-07, -3.509697891268422e-07, 0.9999999999999167]
+            ],
+            "scale": 0.9999998222646354,
+            "translation": [2.3886889410813565, 1.0027217047723171, -3.900142437174292e-06]
+          }
+        ]
+      }
+    ],
+    "B333E1D7": [
+      {
+        "surface": 4,
+        "companions": [
+          {
+            "assetID": "11A5BC8A",
+            "donorSurfaces": [2, 3, 5],
+            "rotation": [
+              [1.0, 0, 0],
+              [0, 1.0, 0],
+              [0, 0, 1.0]
+            ],
+            "scale": 1.0000006509495503,
+            "translation": [3.6704203315329883e-07, 1.5830671005027505e-07, -1.0052490238656679e-06]
+          },
+          {
+            "assetID": "1AC15FA2",
+            "donorSurfaces": [9, 13],
+            "rotation": [
+              [1.0, 0, 0],
+              [0, 1.0, 0],
+              [0, 0, 1.0]
+            ],
+            "scale": 1.0000006509495503,
+            "translation": [3.6704203315329883e-07, 1.5830671005027505e-07, -1.0052490238656679e-06]
+          },
+          {
+            "assetID": "57F5C930",
+            "donorSurfaces": [4, 5, 8],
+            "rotation": [
+              [1.0, 0, 0],
+              [0, 1.0, 0],
+              [0, 0, 1.0]
+            ],
+            "scale": 1.000000645163944,
+            "translation": [3.6337028167380896e-07, 1.6246972513400152e-07, -9.96579303622548e-07]
+          },
+          {
+            "assetID": "776C1A96",
+            "donorSurfaces": [2, 3],
+            "rotation": [
+              [1.0, 0, 0],
+              [0, 1.0, 0],
+              [0, 0, 1.0]
+            ],
+            "scale": 1.0000006509495503,
+            "translation": [3.6704203315329883e-07, 1.5830671005027505e-07, -1.0052490238656679e-06]
+          },
+          {
+            "assetID": "A602C954",
+            "donorSurfaces": [2, 3],
+            "rotation": [
+              [1.0, 0, 0],
+              [0, 1.0, 0],
+              [0, 0, 1.0]
+            ],
+            "scale": 1.0000006509495503,
+            "translation": [3.6704203315329883e-07, 1.5830671005027505e-07, -1.0052490238656679e-06]
+          },
+          {
+            "assetID": "5644E7A1",
+            "donorSurfaces": [3, 5],
+            "rotation": [
+              [1.0, 0, 0],
+              [0, 1.0, 0],
+              [0, 0, 1.0]
+            ],
+            "scale": 1.0000006509495503,
+            "translation": [3.6704203315329883e-07, 1.5830671005027505e-07, -1.0052490238656679e-06]
+          },
+          {
+            "assetID": "2782648E",
+            "donorSurfaces": [5, 7],
+            "rotation": [
+              [0.999999999922641, 5.980069684837314e-06, 1.0906702182087896e-05],
+              [-5.980065748874369e-06, 0.9999999999820541, -3.609142792486646e-07],
+              [-1.0906704340162649e-05, 3.608490557959277e-07, 0.9999999999404565]
+            ],
+            "scale": 1.0000211542055657,
+            "translation": [3.9980013857725955e-05, -9.77079984941509e-07, -1.229828218929363e-05]
+          }
+        ]
+      }
+    ],
+    "C417B5CD": [
+      {
+        "surface": 0,
+        "companions": [
+          {
+            "assetID": "119683F6",
+            "donorSurfaces": [0],
+            "rotation": [
+              [1.0, 0, 0],
+              [0, 1.0, 0],
+              [0, 0, 1.0]
+            ],
+            "scale": 1.0000000104962348,
+            "translation": [1.4054168235079825e-07, -3.094335712911136e-07, -5.215013228446524e-07]
+          }
+        ]
+      }
+    ],
+    "F4D664BB": [
+      {
+        "surface": 12,
+        "companions": [
+          {
+            "assetID": "D4E36ADC",
+            "donorSurfaces": [0],
+            "rotation": [
+              [0.9999999999999984, 4.0208308366900187e-08, 4.3877932301185046e-08],
+              [-5.5373805896893155e-08, 0.8987940907289098, 0.43837105569458984],
+              [-2.1811067728582713e-08, -0.43837105569459156, 0.8987940907289107]
+            ],
+            "scale": 1.0000000359284125,
+            "translation": [-5.273576877407038e-07, -2.873877820164239e-07, 0.19510056159000289]
+          }
+        ]
+      }
+    ]
+  }
+}
