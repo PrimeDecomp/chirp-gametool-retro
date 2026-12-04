@@ -12,6 +12,7 @@ foreach(order IN ITEMS little big)
   run(consume "${WORK}/model.chirb" "${WORK}/model.chirm" --endian "${order}")
   file(READ "${WORK}/model.chirm" model)
   foreach(expected IN ITEMS
+    "chirp_model"
     "(4.0, 5.0, 6.0)"
     "((0, 2), (1, 0), (2, 1))"
     "(\"previous\", null)"
@@ -47,3 +48,37 @@ file(READ "${WORK}/preserved.chirb" preserved)
 if(status EQUAL 0 OR NOT error MATCHES "CMAT binary export" OR NOT preserved STREQUAL "existing output")
   message(FATAL_ERROR "Unimplemented CMAT export must preserve existing output")
 endif()
+
+function(check_undetected name sections)
+  set(input "${WORK}/${name}.chirb")
+  set(output "${WORK}/${name}-output.chirm")
+  file(WRITE "${WORK}/${name}.chirm" "chirp_model\n${sections}")
+  run(produce "${WORK}/${name}.chirm" "${input}")
+  file(WRITE "${output}" "existing output")
+  execute_process(COMMAND "${TOOL}" consume "${input}" "${output}"
+    RESULT_VARIABLE status ERROR_VARIABLE error)
+  file(READ "${output}" preserved)
+  if(status EQUAL 0 OR NOT error MATCHES "cannot determine CHIRM document type"
+      OR NOT preserved STREQUAL "existing output")
+    message(FATAL_ERROR "${name} should fail type detection and preserve the output: ${error}")
+  endif()
+endfunction()
+
+check_undetected(empty "")
+check_undetected(userdata "@metadata { visible = true }\n")
+check_undetected(mixed "%textures%\ncount 0\n\n%joints%\ncount 0\n")
+run(consume "${WORK}/mixed.chirb" "${WORK}/explicit-model.chirm" --format Model)
+
+function(check_format_error format expected)
+  set(output "${WORK}/explicit-error.chirm")
+  file(WRITE "${output}" "existing output")
+  execute_process(COMMAND "${TOOL}" consume "${WORK}/mixed.chirb" "${output}" --format "${format}"
+    RESULT_VARIABLE status ERROR_VARIABLE error)
+  file(READ "${output}" preserved)
+  if(status EQUAL 0 OR NOT error MATCHES "${expected}" OR NOT preserved STREQUAL "existing output")
+    message(FATAL_ERROR "Unexpected result for --format ${format}: ${error}")
+  endif()
+endfunction()
+
+check_format_error(Unknown "no CHIRM document factory registered for chirp_unknown")
+check_format_error(Texture "CHIRB sections are incompatible with chirp_texture")

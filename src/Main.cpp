@@ -1,12 +1,12 @@
 #include "retro/Adapters.hpp"
 
+#include "libchirp/ChirpTemporaryFolder.hpp"
 #include "libchirp/libchirp.hpp"
 
 #include <athena/VectorWriter.hpp>
 #include <cctype>
 #include <fstream>
 #include <iostream>
-#include <random>
 #include <stdexcept>
 
 namespace {
@@ -21,28 +21,6 @@ struct SOptions {
   fs::path projectRoot;
   std::string documentType;
   athena::Endian byteOrder = athena::Endian::Little;
-};
-
-class CTemporaryDirectory {
-  fs::path m_path;
-
-public:
-  explicit CTemporaryDirectory(const fs::path& parent) {
-    std::random_device random;
-    do {
-      m_path = parent / (".retro-chirp-" + std::to_string(random()));
-    } while (!fs::create_directory(m_path));
-  }
-
-  CTemporaryDirectory(const CTemporaryDirectory&) = delete;
-  CTemporaryDirectory& operator=(const CTemporaryDirectory&) = delete;
-
-  ~CTemporaryDirectory() {
-    std::error_code error;
-    fs::remove_all(m_path, error);
-  }
-
-  const fs::path& GetPath() const { return m_path; }
 };
 
 SOptions ParseArguments(int argc, char** argv) {
@@ -88,8 +66,8 @@ SOptions ParseArguments(int argc, char** argv) {
         throw std::invalid_argument("expected --endian big or little");
       }
     } else if (flag == "--format" && options.command == ECommand::Consume) {
-      if (value != "Model" && value != "Texture" && value != "Armature" && value != "Material") {
-        throw std::invalid_argument("unknown output format");
+      if (value.empty()) {
+        throw std::invalid_argument("missing output format");
       }
       std::string format(value);
       format.front() =
@@ -106,7 +84,7 @@ void ConvertFile(const SOptions& options) {
   chirp::binary::ChirpBinaryIOOptions binaryOptions;
   binaryOptions.SetEndianness(options.byteOrder);
 
-  CTemporaryDirectory directory(options.outputPath.parent_path());
+  const chirp::ChirpTemporaryFolder directory(options.outputPath.parent_path());
   const fs::path stagedPath = directory.GetPath() / "output";
   std::ofstream output(stagedPath, std::ios::binary);
   output.exceptions(std::ios::badbit | std::ios::failbit);
