@@ -1,5 +1,6 @@
 #include "DocumentFields.hpp"
 #include "MaterialSet.hpp"
+#include "PrimeArmature.hpp"
 #include "PrimeProject.hpp"
 #include "RetroTexture.hpp"
 #include "Sections.hpp"
@@ -130,7 +131,12 @@ Document LoadDocument(const fs::path& path, const fs::path& root,
              !IsPrimeDocument(document.mTypeName) && !IsMaterialExtension(document.mTypeName)) {
     if (document.mTypeName == "chirp_model")
       PackModelMaterialSets(document);
-    ValidateDocument(document);
+    if (document.mTypeName == "chirp_armature") {
+      auto packed = document;
+      PackArmatureMetadata(packed);
+      ValidateDocument(packed);
+    } else
+      ValidateDocument(document);
   }
 
   for (auto& include : document.mIncludes) {
@@ -284,8 +290,15 @@ void FormatChirm(const fs::path& path, std::ostream& output) {
   if (!fs::file_size(path))
     return;
   auto doc = ParseSource(path, true);
+  if (IsPrimeDocument(doc.mTypeName) && !doc.mSections.empty())
+    std::erase_if(doc.mSections[0].mProperties,
+                  [](const auto& f) { return f.mName == "nativeAlignment"; });
+  if (doc.mTypeName == "retro_pak" && !doc.mSections.empty())
+    for (auto& row : doc.mSections[0].mRows)
+      if (row.mFields.size() == 5 && AsString(row.mFields[1]) == "group")
+        row.mFields.resize(4);
   ConvertMixedLinks(doc, true);
-  if (IsPrimeDocument(doc.mTypeName) && doc.mTypeName != "retro_dgrp")
+  if (doc.mTypeName == "retro_ancs" || doc.mTypeName == "retro_ancs_part")
     for (auto& section : doc.mSections)
       for (auto& row : section.mRows)
         for (auto& value : row.mFields)
@@ -367,6 +380,12 @@ binary::ChirpBinary Consume(const fs::path& path, const fs::path& projectRoot) {
   auto root = fs::canonical(projectRoot);
   std::set< fs::path > active;
   auto document = LoadDocument(path, root, active);
+  if (document.mTypeName == "retro_cinf")
+    document = PrimeArmature(document);
+  if (document.mTypeName == "retro_cskr" &&
+      std::ranges::none_of(document.mSections.at(0).mProperties,
+                           [](const auto& p) { return p.mName == "armature"; }))
+    NameSkinBones(document, nullptr, {});
   if (IsPrimeDocument(document.mTypeName))
     return EncodePrime(document);
   if (document.mTypeName == "retro_texture") {
@@ -377,6 +396,8 @@ binary::ChirpBinary Consume(const fs::path& path, const fs::path& projectRoot) {
     ValidateMaterialExtension(document, root, pools);
     return EncodeMaterialExtension(document);
   }
+  if (document.mTypeName == "chirp_armature")
+    PackArmatureMetadata(document);
   return ConsumeDocument(document, root);
 }
 
@@ -415,6 +436,8 @@ Document BuildDocument(binary::ChirpBinary& binaryFile, const fs::path& root,
   ValidateDocument(document);
   if (document.mTypeName == "chirp_model")
     UnpackModelMaterialSets(document);
+  if (document.mTypeName == "chirp_armature")
+    UnpackArmatureMetadata(document);
 
   for (const auto& [texture, path, level] : images) {
     if (level)
@@ -431,6 +454,7 @@ CDocumentFactory RegisterRetroDocuments() {
   factory.RegisterDocument("retro_ancs", {chirp::FourCC("RACS")}, {}, DecodePrime);
   factory.RegisterDocument("retro_evnt", {chirp::FourCC("REVT")}, {}, DecodePrime);
   factory.RegisterDocument("retro_cinf", {chirp::FourCC("RCIN")}, {}, DecodePrime);
+  factory.RegisterDocument("retro_cmdl", {chirp::FourCC("RCMD")}, {}, DecodePrime);
   factory.RegisterDocument("retro_cskr", {chirp::FourCC("RCSK")}, {}, DecodePrime);
   factory.RegisterDocument("retro_dgrp", {chirp::FourCC("RDGP")}, {}, DecodePrime);
   for (const std::string type : {"retro_material", "retro_material_set"})
@@ -459,6 +483,8 @@ const CDocumentFactory& GetRetroDocumentFactory() {
 
 Document Produce(binary::ChirpBinary& binaryFile, const fs::path& root,
                  std::string_view requestedFormat) {
+  if (requestedFormat == "retro_cinf" && binaryFile.HasSectionType(kJointsSection))
+    requestedFormat = "chirp_armature";
   return GetRetroDocumentFactory().CreateDocument(binaryFile, root, requestedFormat);
 }
 

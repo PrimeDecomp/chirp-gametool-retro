@@ -1,3 +1,4 @@
+#include "PrimeArmature.hpp"
 #include "PrimeProject.hpp"
 #include "retro/RetroTexture.hpp"
 #include <fstream>
@@ -71,6 +72,12 @@ class CPakCook {
       bytes.assign(data.begin(), data.end());
     } else {
       auto child = ReadProjectDocument(path, m_root);
+      if (tag.type == "CMDL" && child.mTypeName == "chirp_model")
+        child = ApplyPrimeModelEdits(child, m_root);
+      if (tag.type == "CINF" && child.mTypeName == "chirp_armature")
+        child = PrimeSkeleton(child);
+      if (tag.type == "CSKR")
+        ResolveSkinBones(child, m_root);
       auto expected = "retro_" + tag.type.toString();
       for (char& c : expected)
         c = std::tolower(static_cast< unsigned char >(c));
@@ -103,7 +110,7 @@ public:
             "invalid PAK name count");
     for (const auto& row : named.mRows) {
       auto& f = row.mFields;
-      Require(f.size() == 3 || f.size() == 5, "invalid PAK row");
+      Require(f.size() >= 3 && f.size() <= 5, "invalid PAK row");
       auto& name = AsString(f[0]);
       Require(!name.empty() && name.find('\0') == name.npos, "invalid PAK name");
       SObjectTag tag;
@@ -111,13 +118,12 @@ public:
         tag = ReadReference(f[2]);
         Collect(f[2]);
       } else {
-        Require(AsString(f[1]) == "group" && f.size() == 5, "invalid inline DGRP");
+        Require(AsString(f[1]) == "group" && f.size() >= 4, "invalid inline DGRP");
         tag = ReadReference(MakeTuple(std::string("DGRP"), f[2], std::string("$/group.chirm")));
         Document group;
         group.mTypeName = "retro_dgrp";
         auto& members = group.mSections.emplace_back();
         members.mName = "members";
-        members.mProperties.push_back({"nativeAlignment", f[4], {}});
         for (const auto& member : AsTuple(f[3])) {
           AddRow(members, {member});
           Collect(member);

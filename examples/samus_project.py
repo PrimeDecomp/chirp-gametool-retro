@@ -54,33 +54,24 @@ def model(b):
     return (sections, tex, materials)
 
 
-def skeleton_data(blob):
-    r = Reader(blob)
-    bones = {}
-    for _ in range(r.word()):
-        bone, parent = r.read('II')
-        position = r.read('fff')
-        r.words()  # Linked bone IDs
-        bones[bone] = (parent, position)
-    r.words()  # Native build order
-    names = {}
-    for _ in range(r.word()):
-        end = blob.index(0, r.n)
-        name = blob[r.n:end].decode('ascii')
-        r.n = end + 1
-        names[r.word()] = name
-    sorted_bones = sorted(bones)
-    index = {b: i for i, b in enumerate(sorted_bones)}
-    rows = []
-    matrices = []
-    for b in sorted_bones:
-        parent, position = bones[b]
-        parentpos = bones[parent][1] if parent in index else (0.0, 0.0, 0.0)
-        children = [index[k] for k in sorted_bones if bones[k][0] == b]
-        rows.append([quote(names.get(b, f'Bone_{b}')), index.get(parent, 65535), children, 0, [a - c for a, c in zip(position, parentpos)], (0, 0, 0, 1), (1, 1, 1)])
-        x, y, z = position
-        matrices.append((1, 0, 0, -x, 0, 1, 0, -y, 0, 0, 1, -z))
-    return (section('joints', rows), matrices, index)
+def rig_sections(armature_path, skin_path):
+    # Use the same authoring joints, sibling traversal and bind matrices as the standalone rig.
+    text = project_path(armature_path).read_text()
+    joints, skin = text[text.index('%joints%'):].split('%skin%', 1)
+    skin = re.sub(r'#[^\n]*', '', skin)
+    matrices = re.fullmatch(r'\s*count 1\s*%\{\s*\(\s*\)\s*,(.*)\}\%\s*', skin, re.DOTALL)
+    if not matrices:
+        raise ValueError(f'Unexpected armature bind matrices in {armature_path}')
+    with tempfile.TemporaryDirectory() as temp:
+        cooked = Path(temp) / 'weights.CSKR'
+        subprocess.run([args.tool, 'cook', project_path(skin_path), cooked, '--project-root', root], check=True)
+        skin = Reader(cooked.read_bytes())
+    weights = []
+    for _ in range(skin.word()):
+        # Joint zero is CSegId::Root() (3). Interior holes have their own joint rows.
+        influences = [(bone - 3, weight) for bone, weight in (skin.read('If') for _ in range(skin.word()))]
+        weights.extend([[influences]] * skin.word())
+    return joints, matrices.group(1).strip(), weights
 
 
 def format_value(v):
@@ -148,14 +139,8 @@ def generate_models():
     models = {}
     for character, document, skin_path, skeleton in re.findall(model_re, charset):
         cooked_path = document.removesuffix('.chirm')
-        skin_path = skin_path.removesuffix('.chirm')
-        joints, inverse_bind, index = skeleton_data(native('CINF', crc(skeleton.removesuffix('.chirm'))))
+        joints, inverse_bind, weights = rig_sections(skeleton, skin_path)
         sections, tex, materials = model(native('CMDL', crc(cooked_path)))
-        skin = Reader(native('CSKR', crc(skin_path)))
-        weights = []
-        for _ in range(skin.word()):
-            influences = [(index[b], w) for b, w in (skin.read('If') for i in range(skin.word()))]
-            weights.extend([[influences]] * skin.word())
         n = len(weights)
         assert len(sections[1]) == n * 12 + 31 & ~31
         position = list(struct.iter_unpack('>fff', sections[1][:12 * n]))
@@ -210,7 +195,9 @@ def generate_models():
         sets = folder + '/Default.chirm'
         if not project_path(sets).is_file():
             raise FileNotFoundError(sets)
-        value = userdata('chirp_model', materialSets=[quote(sets)]) + section('vertex_attributes', rows) + section('meshes', meshes) + joints + '%skin%\ncount 1\n%{\n' + format_value(weights) + ',\n' + format_value(inverse_bind) + '\n}%\n'
+        layout_path = cooked_path + '.layout.chirm'
+        project_path(document).rename(project_path(layout_path))
+        value = userdata('chirp_model', materialSets=[quote(sets)], nativeModel=quote(layout_path)) + section('vertex_attributes', rows) + section('meshes', meshes) + joints + '%skin%\ncount 1\n%{\n' + format_value(weights) + ',\n' + inverse_bind + '\n}%\n'
         save(document, value)
         models[character] = [document, n, len(meshes), triangle_count, len(materials), len(tex)]
         print(character, models[character], flush=True)

@@ -1,4 +1,5 @@
 #include "PrimeProject.hpp"
+#include "PrimeArmature.hpp"
 #include "libchirp/ChirpTemporaryFolder.hpp"
 #include <algorithm>
 #include <charconv>
@@ -358,12 +359,16 @@ class CProject {
       return it->second;
     Require(!m_planned, "unplanned native resource");
     auto* source = Source(mount, tag);
-    auto load = [source](const SObjectTag& t) { return source->factory.ReadResource(t); };
+    auto load = [source](const SObjectTag& t) {
+      auto bytes = source->factory.ReadResource(t);
+      TrimPrimeStoragePadding(t, bytes);
+      return bytes;
+    };
     std::optional< std::string > named;
     if (auto it = mount.groupNames.find(tag); it != mount.groupNames.end())
       named = it->second;
     auto ref = source ? m_pool.Resolve(tag, load, m_names, named, EmptyPrimeResource,
-                                       [source, tag] { return source->factory.ReadResource(tag); })
+                                       [load, tag] { return load(tag); })
                       : DescribePrimeReference(tag, m_names);
     if (!source)
       std::cerr << std::format("Missing {} {:08X} in supplied PAKs, retaining reference {}\n",
@@ -382,6 +387,58 @@ class CProject {
   std::map< std::pair< std::string, u64 >, std::vector< std::unique_ptr< Part > > > m_parts;
   std::map< std::string, std::vector< SObjectTag > > m_dependencies;
   bool m_planned = false;
+  std::map< SObjectTag, std::set< SObjectTag > > m_skinRigs;
+  void RememberCharacter(const Value& value) {
+    std::optional< SObjectTag > rig;
+    std::vector< SObjectTag > skins;
+    for (const auto& entry : AsTuple(value)) {
+      const auto& pair = AsTuple(entry);
+      const auto& key = AsString(pair.at(0));
+      const auto& ref = pair.at(1);
+      if (key != "skin" && key != "frozenSkin" && key != "skeleton")
+        continue;
+      if (std::holds_alternative< std::nullptr_t >(ref.mData) ||
+          (std::holds_alternative< s64 >(ref.mData) && AsInteger(ref) == 0))
+        continue;
+      auto type = key == "skeleton" ? "CINF" : "CSKR";
+      auto child = ParseChildPath(ref, type);
+      SObjectTag tag{chirp::FourCC(type), PrimeAssetId(child.identity)};
+      if (key == "skeleton")
+        rig = tag;
+      else
+        skins.push_back(tag);
+    }
+    if (rig)
+      for (auto skin : skins)
+        m_skinRigs[skin].insert(*rig);
+  }
+  std::optional< std::vector< Document > > m_rigTemplates;
+  Document MakeArmature(const Document& raw) {
+    return PrimeArmature(raw, [&]() -> const std::vector< Document >& {
+      if (!m_rigTemplates) {
+        m_rigTemplates.emplace();
+        std::set< SObjectTag > seen;
+        for (auto& mount : m_mounts)
+          for (const auto& tag : mount->present)
+            if (tag.type == "CINF" && seen.insert(tag).second)
+              m_rigTemplates->push_back(
+                  ReadPrimeAsset("retro_cinf", mount->factory.ReadResource(tag), {}));
+      }
+      return *m_rigTemplates;
+    });
+  }
+  void FindStandaloneSkinRigs() {
+    std::set< SObjectTag > seen;
+    for (auto& mount : m_mounts)
+      for (const auto& tag : mount->present)
+        if (tag.type == "ANCS" && seen.insert(tag).second) {
+          auto doc = ReadPrimeAsset(
+              "retro_ancs", mount->factory.ReadResource(tag),
+              [&](const SObjectTag& t) { return DescribePrimeReference(t, nullptr); });
+          for (const auto& row : doc.mSections[0].mRows)
+            RememberCharacter(row.mFields.at(0));
+        }
+  }
 
   Part& Component(std::string_view kind, std::span< const u8 > bytes) {
     auto key = std::make_pair(std::string(kind), ResourceHash(bytes));
@@ -423,6 +480,8 @@ class CProject {
               return Resolve(owner, child);
             },
             [&](std::string_view kind, std::span< const u8 > record, Value& value) {
+              if (kind == "Character")
+                RememberCharacter(value);
               if (EmptyAncsComponent(kind, value))
                 return;
               auto& p = Component(kind, record);
@@ -445,6 +504,14 @@ class CProject {
       Discover(owner, child);
   }
   void FinishPlan() {
+    for (auto& mount : m_mounts) {
+      auto visited = mount->discovered;
+      for (const auto& tag : visited)
+        if (tag.type == "CSKR")
+          for (const auto& rig : m_skinRigs[tag])
+            if (Source(*mount, rig))
+              Discover(*mount, rig);
+    }
     for (auto& [key, bucket] : m_parts) {
       std::ranges::sort(bucket, {}, [](const auto& p) -> const auto& { return p->bytes; });
       for (size_t i = 0; i < bucket.size(); ++i) {
@@ -536,6 +603,20 @@ class CProject {
           });
       if (auto id = std::get_if< u32 >(&ref.identity))
         doc.mSections[0].mProperties.push_back({"assetID", MakeValue(*id), {}});
+      if (tag.type == "CINF")
+        doc = MakeArmature(doc);
+      if (tag.type == "CSKR") {
+        std::optional< Document > rig;
+        std::string path;
+        for (const auto& rigTag : m_skinRigs[tag])
+          if (auto* src = Source(mount, rigTag)) {
+            path = Visit(mount, rigTag).document;
+            auto raw = ReadPrimeAsset("retro_cinf", src->factory.ReadResource(rigTag), resolve);
+            rig = MakeArmature(raw);
+            break;
+          }
+        NameSkinBones(doc, rig ? &*rig : nullptr, path);
+      }
       Save(ref.document, &doc);
     }
     m_inProgress.erase(ref.document);
@@ -565,6 +646,8 @@ public:
                   rootAsset->type == "ANIM" || rootAsset->type == "TXTR" ||
                   rootAsset->type == "CMDL" || rootAsset->type == "MREA",
               "unsupported standalone asset type");
+      if (rootAsset->type == "CSKR")
+        FindStandaloneSkinRigs();
       Discover(*m_mounts.front(), *rootAsset);
       FinishPlan();
       Visit(*m_mounts.front(), *rootAsset);
@@ -607,8 +690,7 @@ public:
           for (auto& row : group.mSections[0].mRows)
             members.push_back(std::move(row.mFields[0]));
           auto identity = std::visit([](const auto& v) { return MakeValue(v); }, ref.identity);
-          AddRow(roots, MakeFields(name, std::string("group"), identity, members,
-                                   group.mSections[0].mProperties[0].mValue));
+          AddRow(roots, MakeFields(name, std::string("group"), identity, members));
         } else {
           AddRow(roots, MakeFields(name, std::string("reference"),
                                    WriteReference(tag, Visit(*mount, tag))));

@@ -16,6 +16,7 @@ void ExportPrimePaks(std::vector< fs::path > inputs, const fs::path& project,
                      const fs::path& materialCatalog = {});
 using PartCallback = std::function< void(std::string_view, std::span< const u8 >, Value&) >;
 bool EmptyAncsComponent(std::string_view, const Value&);
+void TrimPrimeStoragePadding(const SObjectTag&, std::vector< u8 >&);
 bool EmptyPrimeResource(const SObjectTag&, std::span< const u8 >);
 bool IsPartReference(const Value&, std::string_view kind = {});
 void NormalizePartLinks(Value&, unsigned depth = 0);
@@ -35,6 +36,7 @@ Document ReadPrimeAsset(std::string_view type, std::span< const u8 > input,
                         const RefResolver& resolve, const PartCallback& part = {});
 std::vector< u8 > CookPrimeAsset(const Document& doc,
                                  const std::function< void(const Value&) >& visit = {});
+Document ApplyPrimeModelEdits(const Document& model, const fs::path& root);
 Document ReadProjectDocument(const fs::path& path, const fs::path& root);
 void CookPrimePak(const Document& doc, const fs::path& project,
                   const std::optional< fs::path >& animationSource, std::ostream& output);
