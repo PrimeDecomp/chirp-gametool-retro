@@ -17,8 +17,11 @@ public:
       chirp::binary::ChirpBinary&, const std::filesystem::path&, std::string_view) >;
 
   // Automatic detection requires at least one identifying section and allows any optional sections.
+  using FMatchesDocument = std::function< bool(const chirp::binary::ChirpBinary&) >;
+
   bool RegisterDocument(std::string name, std::set< chirp::FourCC > identifyingSections,
-                        std::set< chirp::FourCC > optionalSections, FCreateDocument create);
+                        std::set< chirp::FourCC > optionalSections, FCreateDocument create,
+                        FMatchesDocument matches = {});
   // Returns an empty name unless exactly one registered format identifies the binary.
   std::string_view DetectDocumentType(const chirp::binary::ChirpBinary& binary) const;
   chirp::text::ChirpTextDocument CreateDocument(chirp::binary::ChirpBinary& binary,
@@ -30,6 +33,7 @@ private:
     std::set< chirp::FourCC > identifyingSections;
     std::set< chirp::FourCC > allowedSections;
     FCreateDocument create;
+    FMatchesDocument matches;
 
     bool Accepts(const chirp::binary::ChirpBinary& binary) const;
   };

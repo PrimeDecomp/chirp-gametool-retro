@@ -10,7 +10,7 @@ if(NOT TARGET chirp::text)
     include(FetchContent)
     FetchContent_Declare(chirp_source
       GIT_REPOSITORY https://github.com/AxioDL/CHIRP.git
-      GIT_TAG f0f9b8c693e7eb8e0d3e07aedcefaab82bdd84fc
+      GIT_TAG d901427343d4f329a21532f4041daba04b530f51
       GIT_CONFIG "submodule.extern/athena.url=https://github.com/libAthena/athena.git"
       GIT_SUBMODULES_RECURSE TRUE)
     FetchContent_MakeAvailable(chirp_source)
@@ -22,6 +22,8 @@ add_library(chirp_retro STATIC
   src/Document.cpp
   src/DocumentFactory.cpp
   src/Geometry.cpp
+  src/RetroTexture.cpp
+  src/TextureMip.cpp
   src/Material.cpp
   src/Textures.cpp
   src/Userdata.cpp
@@ -37,6 +39,10 @@ target_link_libraries(retro-chirp PRIVATE chirp::retro)
 if(PROJECT_IS_TOP_LEVEL)
   include(CTest)
   if(BUILD_TESTING)
+    add_executable(retro-texture-references-test tests/RetroTexture.cpp)
+    target_link_libraries(retro-texture-references-test PRIVATE chirp::retro)
+    add_test(NAME retro-texture-references COMMAND retro-texture-references-test
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/indexed" "${CMAKE_CURRENT_BINARY_DIR}/test-textures")
     add_executable(retro-document-factory-test tests/DocumentFactory.cpp)
     target_link_libraries(retro-document-factory-test PRIVATE chirp::retro)
     add_test(NAME document-factory COMMAND retro-document-factory-test)

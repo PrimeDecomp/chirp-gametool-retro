@@ -4,20 +4,20 @@
 #include <map>
 
 namespace retro {
-namespace {
 
-fs::path ResolveImagePath(const fs::path& projectRoot, const std::string& value) {
+fs::path ResolveProjectPath(const fs::path& projectRoot, const std::string& value) {
   if (value.starts_with("$/")) {
     auto path = fs::weakly_canonical(projectRoot / value.substr(2));
     auto relative = path.lexically_relative(fs::weakly_canonical(projectRoot));
-    Require(!relative.empty() && *relative.begin() != "..", "texture path escapes project root");
+    Require(!relative.empty() && *relative.begin() != "..", "path escapes project root");
     return path;
   }
   fs::path path(value);
-  Require(path.is_absolute(), "texture requires an absolute or $/ path");
+  Require(path.is_absolute(), "expected an absolute or $/ path");
   return path;
 }
 
+namespace {
 std::string MakeImageName(const std::string& name) {
   std::string result = "tex-";
   for (unsigned char character : name) {
@@ -59,7 +59,7 @@ void ConsumeTextures(binary::ChirpBinaryTextures& destination, const Section& in
                                               wrapS, wrapT, minFilter, magFilter, anisotropy,
                                               minLod, maxLod, lodBias, biasClamp, edgeLod);
     Require(texture, "duplicate texture name");
-    texture->ImportImage(ResolveImagePath(projectRoot, AsString(fields[17])), paletteEntries);
+    texture->ImportImage(ResolveProjectPath(projectRoot, AsString(fields[17])), paletteEntries);
   }
 }
 
@@ -74,7 +74,7 @@ void ProduceTextures(binary::ChirpBinaryTextures& source, Section& output,
         fs::path("textures") /
         (MakeImageName(name) + (texture->GetFormat() == gx::TexFmt::CMPR ? ".dds" : ".tga"));
     auto reference = "$/" + relative.generic_string();
-    images.push_back({texture, ResolveImagePath(projectRoot, reference)});
+    images.push_back({texture, ResolveProjectPath(projectRoot, reference)});
     AddRow(output, MakeFields(name, texture->GetWidth(), texture->GetHeight(),
                               texture->GetPaletteData().size() / 2, texture->GetMipCount(),
                               texture->GetFormat(), texture->GetPaletteFormat(),

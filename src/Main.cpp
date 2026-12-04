@@ -1,4 +1,6 @@
+#include "libchirp/section/ChirpBinaryTextures.hpp"
 #include "retro/Adapters.hpp"
+#include "retro/RetroTexture.hpp"
 
 #include "libchirp/ChirpTemporaryFolder.hpp"
 #include "libchirp/libchirp.hpp"
@@ -20,6 +22,7 @@ struct SOptions {
   fs::path outputPath;
   fs::path projectRoot;
   std::string documentType;
+  std::optional< fs::path > textureDefinition;
   athena::Endian byteOrder = athena::Endian::Little;
 };
 
@@ -27,7 +30,8 @@ SOptions ParseArguments(int argc, char** argv) {
   if (argc < 4) {
     throw std::invalid_argument(
         "usage: retro-chirp produce|consume INPUT OUTPUT [--project-root "
-        "DIR] [--endian big|little] [--format Model|Texture|Material|Armature]");
+        "DIR] [--endian big|little] [--format Model|Texture|Material|Armature|RetroTexture] "
+        "[--texture-definition CHIRM]");
   }
 
   SOptions options;
@@ -65,6 +69,8 @@ SOptions ParseArguments(int argc, char** argv) {
       } else {
         throw std::invalid_argument("expected --endian big or little");
       }
+    } else if (flag == "--texture-definition" && options.command == ECommand::Consume) {
+      options.textureDefinition = fs::absolute(value);
     } else if (flag == "--format" && options.command == ECommand::Consume) {
       if (value.empty()) {
         throw std::invalid_argument("missing output format");
@@ -72,11 +78,14 @@ SOptions ParseArguments(int argc, char** argv) {
       std::string format(value);
       format.front() =
           static_cast< char >(std::tolower(static_cast< unsigned char >(format.front())));
-      options.documentType = "chirp_" + format;
+      options.documentType = value == "RetroTexture" ? "retro_texture" : "chirp_" + format;
     } else {
       throw std::invalid_argument("unknown option " + std::string(flag));
     }
   }
+  if (options.textureDefinition && !options.documentType.empty() &&
+      options.documentType != "retro_texture")
+    throw std::invalid_argument("--texture-definition produces RetroTexture");
   return options;
 }
 
@@ -101,7 +110,17 @@ void ConvertFile(const SOptions& options) {
     if (!binary.Import(options.inputPath, binaryOptions)) {
       throw std::runtime_error("cannot import CHIRB");
     }
-    auto document = retro::Produce(binary, options.projectRoot, options.documentType);
+    chirp::text::ChirpTextDocument document;
+    if (options.textureDefinition) {
+      const auto* section = binary.FindSection< chirp::binary::ChirpBinaryTextures >("CTEX");
+      if (!section || section->GetTextures().size() != 1 ||
+          binary.GetSectionCount() != (binary.HasSectionType("CUSR") ? 2 : 1))
+        throw std::runtime_error("--texture-definition requires a single CTEX texture");
+      document = retro::DescribeRetroTexture(*section->GetTextures().begin()->second,
+                                             *options.textureDefinition, options.projectRoot);
+    } else {
+      document = retro::Produce(binary, options.projectRoot, options.documentType);
+    }
     retro::WriteDocument(output, document);
   }
 

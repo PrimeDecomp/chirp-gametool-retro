@@ -28,3 +28,19 @@ build/retro-chirp consume armature.chirb extracted/armature.chirm --project-root
 ```
 
 Pass `--endian little` (the default) or `--endian big` on both commands to select the CHIRB byte order. Create the output directory first. By default, `produce` resolves paths relative to the input document's directory. `consume` writes images under the output document's directory. Use `--project-root` to select a different root. Automatic Model detection requires a CGEO mesh section or a CVAT vertex attribute section. Userdata alone does not identify a format. To choose the document type explicitly, pass `--format Model`, `Texture`, `Armature`, or `Material` to `consume`.
+
+## Retro textures
+
+A `retro_texture` CHIRM references separate ordinary `chirp_texture` documents. `CTexture` supplies the GX image and its dimensions. For indexed images, `CGraphicsPalette` supplies a single IA8, RGB565, or RGB5A3 image with its own dimensions. Multiple textures can reference the same palette. The schema for the `@retro` fields is in `schemas/RetroTexture.json`. The complete projects in `examples/indexed` include their source TGAs.
+
+`mipmaps` lists the levels after the base in order. A CHIRM path selects an authored level. A reference to the base CHIRM selects that level of its existing pyramid. A `null` entry regenerates the level from the preceding one by taking the upper-left texel of each 2×2 region. CMPR regeneration can reuse selectors where the sampled blocks have common endpoints. When importing an authored level, the adapter compares the generated GX bytes, including tile padding. A byte-identical level becomes `null`. When the base document already has a mip chain, the adapter performs this comparison for every lower level automatically.
+
+The reference CHIRB carries the component paths and per-level choices in CUSR. Distribute the referenced CHIRMs and image files with it. `retro::LoadRetroTexture` resolves the components for a game tool. `GetPaletteData()` returns the palette entries in row order.
+
+`storedImageBytes` records a short cooked image's exact byte length, including a partial final tile. Dimensions and declared mip count stay intact. When recovering from a single-texture CTEX, supply the component definition to compare its rebuilt bytes with the stored image and infer the length. Supply the actual GX payload extent when extracting from a PAK. A final `0xFF` can also be part of a texel or a CMPR selector.
+
+```sh
+retro-chirp produce examples/indexed/Checker.chirm checker.chirb --project-root examples/indexed
+retro-chirp consume checker.chirb checker.chirm --project-root examples/indexed
+retro-chirp consume original-ctex.chirb recovered.chirm --texture-definition examples/indexed/Checker.chirm --project-root examples/indexed
+```

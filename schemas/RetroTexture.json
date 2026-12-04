@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "retro_texture @retro",
+  "type": "object",
+  "required": [
+    "CTexture"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "CTexture": {
+      "$ref": "#/$defs/chirmPath"
+    },
+    "CGraphicsPalette": {
+      "$ref": "#/$defs/chirmPath"
+    },
+    "mipmaps": {
+      "type": "array",
+      "maxItems": 15,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/chirmPath"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "storedImageBytes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    }
+  },
+  "$defs": {
+    "chirmPath": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Absolute or project-root CHIRM path."
+    }
+  }
+}

@@ -23,6 +23,8 @@ using Tuple = Value::ChirpTextTuple;
 using Section = Document::Section;
 namespace fs = std::filesystem;
 
+fs::path ResolveProjectPath(const fs::path& root, const std::string& reference);
+
 struct SImageOutput {
   const gx::ChirpTexture* texture;
   fs::path path;

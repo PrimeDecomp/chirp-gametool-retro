@@ -1,0 +1,20 @@
+chirp_texture
+
+@chirp
+{
+    version = (0, 1)
+}
+
+%textures%
+version = (0, 1)
+count 1
+
+# Name, dimensions, palette count, mip count, formats and sampler settings.
+%{
+    "Detail",
+    4, 4, 8, 1,
+    C4, RGB565,
+    Clamp, Clamp, Near, Near, Aniso_1,
+    false, false, 0.0, 0.0, 0.0,
+    "$/textures/Detail.tga"
+}%

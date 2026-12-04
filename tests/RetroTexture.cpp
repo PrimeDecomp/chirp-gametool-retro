@@ -1,0 +1,130 @@
+#include "retro/RetroTexture.hpp"
+#include "libchirp/ChirpTemporaryFolder.hpp"
+#include "libchirp/libchirp.hpp"
+#include "retro/Adapters.hpp"
+
+#include <algorithm>
+#include <fstream>
+#include <sstream>
+
+namespace {
+namespace fs = std::filesystem;
+void Check(bool ok, const char* message) {
+  if (!ok)
+    throw std::runtime_error(message);
+}
+
+void TestEmbeddedPyramid(const fs::path& work) {
+  using namespace chirp::gx;
+  chirp::ChirpTemporaryFolder dir(work);
+  const auto& root = dir.GetPath();
+  ChirpTexture texture("Embedded", 8, 8, TexFmt::I8, PaletteFmt::IA8, 3, TexWrapMode::Clamp,
+                       TexWrapMode::Clamp, TexFilter::Near, TexFilter::Near, Anisotropy::Aniso_1,
+                       0.f, 2.f, 0.f, false, false);
+  // The base and 4x4 mip contain black. The authored 2x2 mip has a white first texel.
+  texture.GetImageData().resize(128);
+  texture.GetImageData()[96] = 0xff;
+  texture.ExportImage(root / "Embedded.tga");
+  {
+    std::ofstream out(root / "Embedded.chirm");
+    out << "chirp_texture\n%textures%\ncount 1\n"
+           "%{ \"Embedded\", 8, 8, 0, 3, I8, IA8, Clamp, Clamp, Near, Near, Aniso_1, "
+           "false, false, 0.0, 2.0, 0.0, \"$/Embedded.tga\" }%\n";
+  }
+  const auto manifest = root / "manifest.chirm";
+  {
+    std::ofstream out(manifest);
+    out << "retro_texture\n@retro { CTexture = \"$/Embedded.chirm\" }\n";
+  }
+  auto serialized = retro::Consume(manifest, root);
+  auto doc = retro::Produce(serialized, root);
+  std::ostringstream text;
+  retro::WriteDocument(text, doc);
+  Check(text.str().find("mipmaps = (null, \"$/Embedded.chirm\")") != std::string::npos,
+        "failed to distinguish redundant and authored embedded levels");
+  texture.GetImageData().resize(97);
+  auto shortDoc = retro::DescribeRetroTexture(texture, manifest, root);
+  {
+    std::ofstream out(manifest);
+    retro::WriteDocument(out, shortDoc);
+  }
+  auto rebuilt = retro::LoadRetroTexture(manifest, root);
+  Check(rebuilt.texture.GetMipCount() == 3 &&
+            rebuilt.texture.GetImageData() == texture.GetImageData() &&
+            rebuilt.texture.GetImageData().back() == 0xff,
+        "stored final 0xFF was lost with partial mip");
+}
+
+void Test(const fs::path& root, const fs::path& work) {
+  chirp::Init();
+  TestEmbeddedPyramid(work);
+  auto asset = retro::LoadRetroTexture(root / "Checker.chirm", root);
+  auto other = retro::LoadRetroTexture(root / "Detail.chirm", root);
+  Check(asset.texture.GetWidth() == 8 && asset.texture.GetHeight() == 8 &&
+            asset.texture.GetMipCount() == 4,
+        "wrong index image");
+  Check(asset.palette && asset.palette->GetWidth() == 4 && asset.palette->GetHeight() == 2,
+        "wrong palette dimensions");
+  Check(other.palette && asset.palette->GetImageData() == other.palette->GetImageData(),
+        "shared palette mismatch");
+  Check(asset.texture.GetPaletteData().empty() &&
+            asset.GetPaletteData() == std::vector< u8 >{0, 0, 0xf8, 0, 0x07, 0xe0, 0, 0x1f, 0xff,
+                                                        0xe0, 0x07, 0xff, 0xf8, 0x1f, 0xff, 0xff},
+        "incorrect palette entry order or source");
+  const auto& bytes = asset.texture.GetImageData();
+  Check(bytes.size() == 128 && bytes[0] == 0x01 && bytes[32] == 0x76 && bytes[64] == 0x75 &&
+            bytes[96] == 0x70,
+        "incorrect authored or generated GX index values");
+
+  chirp::ChirpTemporaryFolder out(work);
+  const auto path = out.GetPath() / "texture.chirm";
+  auto write = [&](std::optional< size_t > length) {
+    std::ofstream file(path);
+    file << "retro_texture\n@retro {\nCTexture = \"$/textures/Checker.chirm\"\n"
+         << "CGraphicsPalette = \"$/palettes/Shared.chirm\"\nmipmaps = "
+            "(\"$/textures/Detail.chirm\", null, null)\n";
+    if (length)
+      file << "storedImageBytes = " << *length << '\n';
+    file << "}\n";
+  };
+  for (size_t length : {0, 32, 35, 101}) {
+    write(length);
+    auto truncated = retro::LoadRetroTexture(path, root);
+    Check(truncated.texture.GetImageData().size() == length &&
+              truncated.texture.GetMipCount() == 4 &&
+              std::equal(truncated.texture.GetImageData().begin(),
+                         truncated.texture.GetImageData().end(), bytes.begin()),
+          "partial GX mip was padded or changed");
+    for (auto order : {athena::Endian::Big, athena::Endian::Little}) {
+      auto binary = retro::Consume(path, root);
+      chirp::binary::ChirpBinaryIOOptions options;
+      options.SetEndianness(order);
+      const auto encoded = out.GetPath() / "texture.chirb";
+      Check(binary.Export(encoded, options), "cannot export references");
+      chirp::binary::ChirpBinary recovered;
+      Check(recovered.Import(encoded, options), "cannot import references");
+      auto document = retro::Produce(recovered, root);
+      Check(document.mTypeName == "retro_texture", "incorrect factory");
+      {
+        std::ofstream file(path);
+        retro::WriteDocument(file, document);
+      }
+      auto round = retro::LoadRetroTexture(path, root);
+      Check(round.texture.GetImageData() == truncated.texture.GetImageData(),
+            "round trip lost stored extent");
+    }
+  }
+}
+} // namespace
+
+int main(int argc, char** argv) {
+  if (argc != 3)
+    return 1;
+  try {
+    Test(argv[1], argv[2]);
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}
