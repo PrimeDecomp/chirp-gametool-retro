@@ -58,6 +58,7 @@ endif()
 
 add_library(chirp_retro STATIC
   src/PrimeProject.cpp
+  src/PrimeGraphics.cpp
   src/PrimeAssets.cpp
   src/PrimePakCook.cpp
   src/ResourceExport.cpp

@@ -1,34 +1,152 @@
 #include "PrimeProject.hpp"
 #include "libchirp/ChirpTemporaryFolder.hpp"
 #include <algorithm>
+#include <charconv>
 #include <fstream>
 #include <iostream>
 
 namespace retro {
-Value WriteReference(const SObjectTag& tag, const SChildReference& ref) {
-  auto identity = std::visit([](const auto& value) { return MakeValue(value); }, ref.identity);
-  return MakeTuple(tag.type.toString(), identity, ref.document);
-}
-
-SObjectTag ReadReference(const Value& value) {
-  const auto& fields = AsTuple(value);
-  Require(fields.size() == 3, "expected resource type, identity and document");
-  const auto& type = AsString(fields[0]);
-  Require(type.size() == 4, "expected a resource FourCC");
-  const auto& document = AsString(fields[2]);
-  Require(document.starts_with("$/") && document.ends_with(".chirm") &&
+namespace {
+void CheckChildPath(const std::string& document) {
+  Require(document.starts_with("$/") && document.ends_with(".chirm") && document.size() > 8 &&
               fs::path(document).lexically_normal().generic_string() == document &&
               document.find_first_of("\\:") == document.npos,
           "invalid child document path");
-  PrimeIdentity identity;
-  if (auto path = std::get_if< std::string >(&fields[1].mData))
-    identity = *path;
-  else {
-    auto id = AsInteger(fields[1]);
-    Require(id >= 0 && id <= UINT32_MAX, "Prime asset ID out of range");
-    identity = static_cast< u32 >(id);
+}
+std::optional< u32 > DesignatedId(const std::string& path, std::string_view type) {
+  auto prefix = "$/assets/" + std::string(type) + "/";
+  if (!path.starts_with(prefix) || path.size() != prefix.size() + 8 + 6)
+    return {};
+  auto begin = path.data() + prefix.size();
+  u32 id;
+  auto end = begin + 8;
+  auto parsed = std::from_chars(begin, end, id, 16);
+  if (parsed.ec != std::errc{} || parsed.ptr != end)
+    return {};
+  return id;
+}
+PrimeIdentity ParseIdentity(const Value& v) {
+  if (auto path = std::get_if< std::string >(&v.mData)) {
+    PrimeAssetId(*path);
+    return *path;
   }
-  return {chirp::FourCC(type.c_str()), PrimeAssetId(identity)};
+  auto n = AsInteger(v);
+  Require(n >= 0 && n <= UINT32_MAX, "invalid Prime asset ID");
+  return u32(n);
+}
+} // namespace
+Value ChildPath(const SChildReference& ref) {
+  CheckChildPath(ref.document);
+  if (auto canonical = std::get_if< std::string >(&ref.identity);
+      canonical && *canonical + ".chirm" == ref.document)
+    return MakeValue(ref.document);
+  return MakeValue(PrimeAssetId(ref.identity));
+}
+SChildReference ParseChildPath(const Value& v, std::string_view type) {
+  if (auto path = std::get_if< std::string >(&v.mData)) {
+    CheckChildPath(*path);
+    if (auto id = DesignatedId(*path, type))
+      return {*id, *path};
+    return {path->substr(0, path->size() - 6), *path};
+  }
+  if (std::holds_alternative< s64 >(v.mData)) {
+    Require(type.size() == 4, "expected resource FourCC");
+    auto id = PrimeAssetId(ParseIdentity(v));
+    return DescribePrimeReference({chirp::FourCC(std::string(type).c_str()), id}, nullptr);
+  }
+  auto& fields = AsTuple(v);
+  if (fields.size() == 3) {
+    Require(AsString(fields[0]) == type, "unexpected legacy resource type");
+    auto path = AsString(fields[2]);
+    CheckChildPath(path);
+    return {ParseIdentity(fields[1]), path};
+  }
+  Require(fields.size() == 2, "expected a CHIRM path and designated asset ID");
+  auto path = AsString(fields[0]);
+  CheckChildPath(path);
+  Require(std::holds_alternative< s64 >(fields[1].mData), "expected a numeric designated asset ID");
+  return {ParseIdentity(fields[1]), path};
+}
+Value WriteReference(const SObjectTag& tag, const SChildReference& ref) {
+  return MakeTuple(tag.type.toString(), ChildPath(ref));
+}
+SChildReference ParseTypedReference(const Value& v) {
+  auto& fields = AsTuple(v);
+  Require(fields.size() == 2 || fields.size() == 3, "invalid typed resource reference");
+  auto& type = AsString(fields[0]);
+  Require(type.size() == 4, "expected resource FourCC");
+  return ParseChildPath(fields.size() == 2 ? fields[1] : v, type);
+}
+SObjectTag ReadReference(const Value& v) {
+  auto ref = ParseTypedReference(v);
+  return {chirp::FourCC(AsString(AsTuple(v)[0]).c_str()), PrimeAssetId(ref.identity)};
+}
+
+std::string PartKind(const std::string& path) {
+  fs::path file(path);
+  if (path.starts_with("$/components/ANCS/"))
+    return file.parent_path().filename().string();
+  if (file.parent_path().extension() == ".parts")
+    return file.stem().string();
+  return {};
+}
+bool IsPartReference(const Value& value, std::string_view expected) {
+  auto path = std::get_if< std::string >(&value.mData);
+  if (!path || !path->starts_with("$/") || !path->ends_with(".chirm"))
+    return false;
+  auto kind = PartKind(*path);
+  if (kind.empty())
+    return false;
+  CheckChildPath(*path);
+  return expected.empty() || kind == expected;
+}
+
+void ExpandAncs(Document& doc, const fs::path& root) {
+  if (doc.mTypeName != "retro_ancs")
+    return;
+  std::map< std::string, std::pair< std::string, Value > > cache;
+  std::set< std::string > active;
+  auto expand = [&](auto&& self, Value& value, unsigned depth) -> void {
+    Require(depth < 384, "ANCS component nesting limit");
+    if (IsPartReference(value)) {
+      auto path = AsString(value), kind = PartKind(path);
+      if (!cache.contains(path)) {
+        Require(active.insert(path).second, "cyclic ANCS component " + path);
+        auto child = ReadProjectDocument(ResolveProjectPath(root, path), root);
+        Require(child.mTypeName == "retro_ancs_part" && child.mSections.size() == 1,
+                "expected ANCS component " + path);
+        auto& sec = child.mSections[0];
+        Require(sec.mName == "component" && sec.mRows.size() == 1 &&
+                    sec.mRows[0].mFields.size() == 2,
+                "invalid ANCS component " + path);
+        auto& f = sec.mRows[0].mFields;
+        auto label = AsString(f[0]);
+        self(self, f[1], depth + 1);
+        cache.emplace(path, std::make_pair(label, std::move(f[1])));
+        active.erase(path);
+      }
+      auto& [label, resolved] = cache.at(path);
+      Require(label == kind, "wrong ANCS component type " + path);
+      value = resolved;
+    } else if (auto tuple = std::get_if< Tuple >(&value.mData))
+      for (auto& child : *tuple)
+        self(self, child, depth + 1);
+  };
+  for (auto& s : doc.mSections) {
+    bool charset = s.mName == "character_set" && s.mRows.size() == 1 &&
+                   s.mRows[0].mFields.size() == 1 &&
+                   IsPartReference(s.mRows[0].mFields[0], "CharacterSet");
+    for (auto& row : s.mRows)
+      for (auto& v : row.mFields)
+        expand(expand, v, 0);
+    if (charset) {
+      auto records = std::move(std::get< Tuple >(s.mRows[0].mFields[0].mData));
+      s.mRows.clear();
+      s.mCounts.clear();
+      for (auto& record : records)
+        AddRow(s, {std::move(record)});
+    }
+  }
 }
 
 namespace {
@@ -74,6 +192,26 @@ class CProject {
   std::map< std::string, std::set< const SMount* > > m_groupOwners;
   std::set< std::string > m_written;
   std::set< std::string > m_inProgress;
+  using PathIndex = std::map< SObjectTag, std::string >;
+  PathIndex IndexFor(const SMount& mount) const {
+    PathIndex index;
+    for (const auto& [tag, ref] : mount.resolved)
+      if (std::holds_alternative< u32 >(ref.identity) && m_written.contains(ref.document) &&
+          ref.document != DescribePrimeReference(tag, nullptr).document)
+        index.emplace(tag, ref.document);
+    return index;
+  }
+  void SaveIndex(const PathIndex& index, const std::string& path) {
+    if (index.empty())
+      return;
+    Document doc;
+    doc.mTypeName = "retro_resource_paths";
+    auto& sec = doc.mSections.emplace_back();
+    sec.mName = "resources";
+    for (const auto& [tag, file] : index)
+      AddRow(sec, MakeFields(tag.type.toString(), tag.id, file));
+    Save(path, &doc);
+  }
 
   SMount* Source(SMount& mount, const SObjectTag& tag) {
     if (mount.present.contains(tag))
@@ -85,30 +223,111 @@ class CProject {
   SChildReference Resolve(SMount& mount, const SObjectTag& tag) {
     if (auto it = mount.resolved.find(tag); it != mount.resolved.end())
       return it->second;
+    Require(!m_planned, "unplanned native resource");
     auto* source = Source(mount, tag);
-    auto load = [&](const SObjectTag& t) { return source->factory.ReadResource(t); };
+    auto load = [source](const SObjectTag& t) { return source->factory.ReadResource(t); };
     std::optional< std::string > named;
     if (auto it = mount.groupNames.find(tag); it != mount.groupNames.end())
       named = it->second;
-    auto ref =
-        source ? m_pool.Resolve(tag, load, m_names, named) : DescribePrimeReference(tag, m_names);
+    auto ref = source ? m_pool.Resolve(tag, load, m_names, named, EmptyPrimeResource,
+                                       [source, tag] { return source->factory.ReadResource(tag); })
+                      : DescribePrimeReference(tag, m_names);
     if (!source)
       std::cerr << std::format("Missing {} {:08X} in supplied PAKs, retaining reference {}\n",
                                tag.type.toString(), tag.id, ref.document);
     mount.resolved.emplace(tag, ref);
     return ref;
   }
-  void DiscoverGroups(SMount& owner, const SObjectTag& tag) {
-    if (tag.type != "DGRP" || !owner.discovered.insert(tag).second)
+  struct Part {
+    std::string kind;
+    u64 hash;
+    std::vector< u8 > bytes;
+    unsigned uses = 0;
+    bool seen = false;
+    std::string path;
+  };
+  std::map< std::pair< std::string, u64 >, std::vector< std::unique_ptr< Part > > > m_parts;
+  std::map< std::string, std::vector< SObjectTag > > m_dependencies;
+  bool m_planned = false;
+
+  Part& Component(std::string_view kind, std::span< const u8 > bytes) {
+    auto key = std::make_pair(std::string(kind), ResourceHash(bytes));
+    auto& bucket = m_parts[key];
+    for (auto& p : bucket)
+      if (std::ranges::equal(p->bytes, bytes))
+        return *p;
+    Require(!m_planned, "unplanned ANCS component");
+    bucket.push_back(std::make_unique< Part >(
+        Part{key.first, key.second, {bytes.begin(), bytes.end()}, 0, false, {}}));
+    return *bucket.back();
+  }
+  void Discover(SMount& owner, const SObjectTag& tag) {
+    if (!owner.discovered.insert(tag).second)
       return;
     auto ref = Resolve(owner, tag);
-    m_groupOwners[ref.document].insert(&owner);
-    if (auto* source = Source(owner, tag)) {
-      ReadPrimeAsset("retro_dgrp", source->factory.ReadResource(tag), [&](const SObjectTag& child) {
-        DiscoverGroups(owner, child);
-        return Resolve(owner, child);
-      });
+    if (tag.type == "DGRP")
+      m_groupOwners[ref.document].insert(&owner);
+    auto* source = Source(owner, tag);
+    if (!source)
+      return;
+    // A content alias contributes archive ownership but its children are counted only once.
+    auto [entry, first] = m_dependencies.try_emplace(ref.document);
+    if (first) {
+      auto type = DocumentType(tag);
+      if (tag.type == "CMDL")
+        entry->second = PrimeModelTextures(source->factory.ReadResource(tag));
+      else if (IsPrimeDocument(type)) {
+        auto bytes = source->factory.ReadResource(tag);
+        struct Occurrence {
+          size_t start, end;
+          Part* part;
+        };
+        std::vector< Occurrence > stack;
+        ReadPrimeAsset(
+            type, bytes,
+            [&](const SObjectTag& child) {
+              entry->second.push_back(child);
+              return Resolve(owner, child);
+            },
+            [&](std::string_view kind, std::span< const u8 > record, Value& value) {
+              if (EmptyAncsComponent(kind, value))
+                return;
+              auto& p = Component(kind, record);
+              size_t start = record.data() - bytes.data(), end = start + record.size();
+              // Postorder callbacks delimit immediate children by their native byte ranges.
+              // Count edges inside an identical parent only on its first occurrence.
+              while (!stack.empty() && stack.back().start >= start && stack.back().end <= end) {
+                if (!p.seen)
+                  ++stack.back().part->uses;
+                stack.pop_back();
+              }
+              stack.push_back({start, end, &p});
+              p.seen = true;
+            });
+        for (auto& node : stack)
+          ++node.part->uses;
+      }
     }
+    for (const auto& child : entry->second)
+      Discover(owner, child);
+  }
+  void FinishPlan() {
+    for (auto& [key, bucket] : m_parts) {
+      std::ranges::sort(bucket, {}, [](const auto& p) -> const auto& { return p->bytes; });
+      for (size_t i = 0; i < bucket.size(); ++i) {
+        auto& p = *bucket[i];
+        if (p.uses > 1 || p.kind == "CharacterSet" || p.kind == "AnimationSet")
+          p.path = std::format("$/components/ANCS/{}/{:016X}{}.chirm", p.kind, p.hash,
+                               i ? std::format("-{}", i) : "");
+      }
+    }
+    m_planned = true;
+  }
+  static std::string DocumentType(const SObjectTag& tag) {
+    auto type = "retro_" + tag.type.toString();
+    std::ranges::transform(type, type.begin(),
+                           [](unsigned char c) { return char(std::tolower(c)); });
+    return type;
   }
   void Save(const std::string& reference, const Document* doc) {
     auto path = ResolveProjectPath(m_root, reference);
@@ -127,17 +346,47 @@ class CProject {
     m_inProgress.insert(ref.document);
     if (tag.type == "ANIM")
       Save(ref.document, nullptr);
-    auto type = "retro_" + tag.type.toString();
-    std::ranges::transform(type, type.begin(),
-                           [](unsigned char c) { return char(std::tolower(c)); });
+    if (tag.type == "CMDL" && Source(mount, tag))
+      for (const auto& texture : m_dependencies.at(ref.document))
+        Visit(mount, texture);
+    if (tag.type == "TXTR") {
+      if (auto* source = Source(mount, tag)) {
+        auto texture = ReadPrimeTexture(source->factory.ReadResource(tag), m_root, ref);
+        if (texture)
+          Save(ref.document, &*texture);
+      }
+    }
+    auto type = DocumentType(tag);
     if (auto* source = Source(mount, tag); source && IsPrimeDocument(type)) {
       auto bytes = source->factory.ReadResource(tag);
       auto resolve = [&](const SObjectTag& child) { return Visit(mount, child); };
-      auto doc = ReadPrimeAsset(type, bytes, resolve);
-      doc.mSections[0].mProperties.push_back(
-          {"resourceIdentity",
-           std::visit([](const auto& v) { return MakeValue(v); }, ref.identity),
-           {}});
+      auto doc = ReadPrimeAsset(
+          type, bytes, resolve, [&](std::string_view kind, std::span< const u8 > bytes, Value& v) {
+            std::string path;
+            auto bucket = m_parts.find({std::string(kind), ResourceHash(bytes)});
+            if (bucket != m_parts.end()) {
+              for (const auto& candidate : bucket->second)
+                if (std::ranges::equal(candidate->bytes, bytes)) {
+                  path = candidate->path;
+                  break;
+                }
+            }
+            if (path.empty() && (kind == "CharacterSet" || kind == "AnimationSet"))
+              path = ref.document + ".parts/" + std::string(kind) + ".chirm";
+            if (path.empty())
+              return;
+            if (m_written.insert(path).second) {
+              Document child;
+              child.mTypeName = "retro_ancs_part";
+              auto& section = child.mSections.emplace_back();
+              section.mName = "component";
+              AddRow(section, {MakeValue(std::string(kind)), std::move(v)});
+              Save(path, &child);
+            }
+            v = MakeValue(path);
+          });
+      if (auto id = std::get_if< u32 >(&ref.identity))
+        doc.mSections[0].mProperties.push_back({"assetID", MakeValue(*id), {}});
       Save(ref.document, &doc);
     }
     m_inProgress.erase(ref.document);
@@ -163,9 +412,12 @@ public:
               "requested root asset missing from supplied PAKs");
       Require(rootAsset->type == "ANCS" || rootAsset->type == "CINF" || rootAsset->type == "CSKR" ||
                   rootAsset->type == "DGRP" || rootAsset->type == "EVNT" ||
-                  rootAsset->type == "ANIM",
+                  rootAsset->type == "ANIM" || rootAsset->type == "TXTR",
               "unsupported standalone asset type");
+      Discover(*m_mounts.front(), *rootAsset);
+      FinishPlan();
       Visit(*m_mounts.front(), *rootAsset);
+      SaveIndex(IndexFor(*m_mounts.front()), "$/resource_paths.chirm");
       return;
     }
     // Count distinct archive owners of the exact DGRP contents, including unnamed entries.
@@ -178,7 +430,13 @@ public:
           m_groupOwners[Resolve(*mount, tag).document].insert(mount.get());
     for (auto& mount : m_mounts)
       for (const auto& [name, tag] : mount->directory.names)
-        DiscoverGroups(*mount, tag);
+        Discover(*mount, tag);
+    // Include unnamed content even for root formats whose dependencies are not yet decoded.
+    // present is keyed by (FourCC, asset ID); repeated seek-table entries never reach this pass.
+    for (auto& mount : m_mounts)
+      for (const auto& tag : mount->present)
+        Discover(*mount, tag);
+    FinishPlan();
     for (auto& mount : m_mounts) {
       Document pak;
       pak.mTypeName = "retro_pak";
@@ -204,6 +462,12 @@ public:
           AddRow(roots, MakeFields(name, std::string("reference"),
                                    WriteReference(tag, Visit(*mount, tag))));
         }
+      }
+      auto index = IndexFor(*mount);
+      if (!index.empty()) {
+        auto path = "$/" + mount->path.filename().string() + ".resource_paths.chirm";
+        roots.mProperties.push_back({"resourcePaths", MakeValue(path), {}});
+        SaveIndex(index, path);
       }
       Save("$/" + mount->path.filename().string() + ".chirm", &pak);
     }

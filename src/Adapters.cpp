@@ -98,8 +98,8 @@ Document LoadDocument(const fs::path& path, const fs::path& root,
   ThrowOnErrors(errors);
   if (document.mTypeName == "retro_texture") {
     ReadTextureReferences(document);
-  } else if (document.mTypeName != "retro_pak" && !IsPrimeDocument(document.mTypeName) &&
-             !IsMaterialExtension(document.mTypeName)) {
+  } else if (document.mTypeName != "retro_resource_paths" && document.mTypeName != "retro_pak" &&
+             !IsPrimeDocument(document.mTypeName) && !IsMaterialExtension(document.mTypeName)) {
     if (document.mTypeName == "chirp_model")
       PackModelMaterialSets(document);
     ValidateDocument(document);
@@ -386,6 +386,7 @@ Document BuildDocument(binary::ChirpBinary& binaryFile, const fs::path& root,
 
 CDocumentFactory RegisterRetroDocuments() {
   CDocumentFactory factory;
+  factory.RegisterDocument("retro_ancs_part", {chirp::FourCC("RPRT")}, {}, DecodePrime);
   factory.RegisterDocument("retro_ancs", {chirp::FourCC("RACS")}, {}, DecodePrime);
   factory.RegisterDocument("retro_evnt", {chirp::FourCC("REVT")}, {}, DecodePrime);
   factory.RegisterDocument("retro_cinf", {chirp::FourCC("RCIN")}, {}, DecodePrime);

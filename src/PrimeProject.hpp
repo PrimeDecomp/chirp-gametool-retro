@@ -7,12 +7,23 @@
 namespace retro {
 using RefResolver = std::function< SChildReference(const SObjectTag&) >;
 Value WriteReference(const SObjectTag& tag, const SChildReference& reference);
+Value ChildPath(const SChildReference&);
+SChildReference ParseChildPath(const Value&, std::string_view type);
+SChildReference ParseTypedReference(const Value&);
 SObjectTag ReadReference(const Value& value);
 void ExportPrimePaks(std::vector< fs::path > inputs, const fs::path& project,
                      const CResourceNames* names, std::optional< SObjectTag > rootAsset = {});
+using PartCallback = std::function< void(std::string_view, std::span< const u8 >, Value&) >;
+bool EmptyAncsComponent(std::string_view, const Value&);
+bool EmptyPrimeResource(const SObjectTag&, std::span< const u8 >);
+bool IsPartReference(const Value&, std::string_view kind = {});
+void ExpandAncs(Document&, const fs::path&);
+std::vector< SObjectTag > PrimeModelTextures(std::span< const u8 >);
+std::optional< Document > ReadPrimeTexture(std::span< const u8 >, const fs::path&,
+                                           const SChildReference&);
 bool IsPrimeDocument(std::string_view type);
 Document ReadPrimeAsset(std::string_view type, std::span< const u8 > input,
-                        const RefResolver& resolve);
+                        const RefResolver& resolve, const PartCallback& part = {});
 std::vector< u8 > CookPrimeAsset(const Document& doc,
                                  const std::function< void(const Value&) >& visit = {});
 Document ReadProjectDocument(const fs::path& path, const fs::path& root);

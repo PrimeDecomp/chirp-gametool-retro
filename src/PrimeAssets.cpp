@@ -6,7 +6,7 @@
 
 namespace retro {
 namespace {
-enum class Asset { Ancs, Group, Skeleton, Skin, Events };
+enum class Asset { Ancs, Group, Skeleton, Skin, Events, Part };
 struct Format {
   Asset kind;
   chirp::FourCC code;
@@ -17,7 +17,8 @@ constexpr Format formats[] = {{Asset::Ancs, "RACS", "retro_ancs", "character_set
                               {Asset::Group, "RDGP", "retro_dgrp", "members"},
                               {Asset::Skeleton, "RCIN", "retro_cinf", "bones"},
                               {Asset::Skin, "RCSK", "retro_cskr", "vertex_groups"},
-                              {Asset::Events, "REVT", "retro_evnt", "events"}};
+                              {Asset::Events, "REVT", "retro_evnt", "events"},
+                              {Asset::Part, "RPRT", "retro_ancs_part", "component"}};
 constexpr auto& FormatOf(Asset kind) { return formats[static_cast< unsigned >(kind)]; }
 Asset GetKind(std::string_view type) {
   for (const auto& format : formats)
@@ -43,6 +44,12 @@ public:
   CFields(std::vector< u8 >& out, bool little, bool interchange,
           std::function< void(const Value&) > visit = {})
   : m_output(&out), m_little(little), m_interchange(interchange), m_visit(std::move(visit)) {}
+  PartCallback part;
+  std::span< const u8 > InputTail() const { return m_input.subspan(m_offset); }
+  void Complete(std::string_view kind, std::span< const u8 > start, Value& value) {
+    if (part && !kind.empty())
+      part(kind, start.first(start.size() - Remaining()), value);
+  }
   bool Reading() const { return !m_output; }
   size_t Remaining() const { return m_input.size() - m_offset; }
   u32 Word(unsigned width, u32 value = 0) {
@@ -98,76 +105,83 @@ public:
         Word(1, 0);
     }
   }
-  void Ref(Value& v, const std::string& type) {
-    if (!m_interchange && Reading()) {
-      auto id = Word(4);
-      if (id == 0xffffffffu) {
-        v = Value();
-        return;
-      }
-      if (id == 0) {
-        v = MakeValue(0);
-        return;
-      }
-      SObjectTag tag{chirp::FourCC(type.c_str()), id};
-      v = WriteReference(tag, m_resolve(tag));
-      return;
-    }
-    bool zero = !Reading() && std::holds_alternative< s64 >(v.mData) && AsInteger(v) == 0;
-    if (zero) {
-      if (m_interchange)
-        Word(1, 3);
-      else
-        Word(4, 0);
-      return;
-    }
-    if (!m_interchange) {
-      if (std::holds_alternative< std::nullptr_t >(v.mData)) {
-        Word(4, 0xffffffffu);
-        return;
-      }
-      auto tag = ReadReference(v);
-      Require(tag.type.toString() == type, "unexpected resource type");
-      if (m_visit)
-        m_visit(v);
-      Word(4, tag.id);
-      return;
-    }
+  void Ref(Value& value, const std::string& type, bool typed = false) {
+    auto store = [&](const SChildReference& ref) {
+      value = typed ? WriteReference({chirp::FourCC(type.c_str()), PrimeAssetId(ref.identity)}, ref)
+                    : ChildPath(ref);
+    };
     if (Reading()) {
-      auto kind = Word(1);
-      if (!kind) {
-        v = Value();
+      if (!m_interchange) {
+        auto id = Word(4);
+        if (id == UINT32_MAX)
+          value = Value();
+        else if (!id)
+          value = MakeValue(0);
+        else
+          store(m_resolve({chirp::FourCC(type.c_str()), id}));
         return;
       }
-      if (kind == 3) {
-        v = MakeValue(0);
+      auto marker = Word(1);
+      if (marker == 0) {
+        value = Value();
         return;
       }
-      Require(kind == 1 || kind == 2, "invalid child identity kind");
+      if (marker == 3) {
+        value = MakeValue(0);
+        return;
+      }
+      Require(marker == 1 || marker == 2 || marker == 4 || marker == 5,
+              "invalid child identity kind");
       Value identity, path;
-      if (kind == 1)
+      if (marker == 5) {
         Number(identity);
-      else
+        value = typed ? MakeTuple(type, identity) : identity;
+        return;
+      }
+      if (marker == 1)
+        Number(identity);
+      else if (marker == 2)
         String(identity);
       String(path);
-      v = MakeTuple(type, identity, path);
-      ReadReference(v);
-    } else {
-      if (std::holds_alternative< std::nullptr_t >(v.mData)) {
-        Word(1, 0);
-        return;
-      }
-      auto tag = ReadReference(v);
-      Require(tag.type.toString() == type, "unexpected resource type");
-      auto& a = std::get< Tuple >(v.mData);
-      bool known = std::holds_alternative< std::string >(a[1].mData);
-      Word(1, known ? 2 : 1);
-      if (known)
-        String(a[1]);
-      else
-        Number(a[1]);
-      String(a[2]);
+      auto ref = marker == 4 ? ParseChildPath(path, type)
+                             : ParseChildPath(MakeTuple(type, identity, path), type);
+      if (marker != 4 && !std::holds_alternative< std::string >(ChildPath(ref).mData)) {
+        auto legacy = MakeTuple(ref.document, PrimeAssetId(ref.identity));
+        value = typed ? MakeTuple(type, legacy) : legacy;
+      } else
+        store(ref);
+      return;
     }
+    if (std::holds_alternative< std::nullptr_t >(value.mData)) {
+      Word(m_interchange ? 1 : 4, m_interchange ? 0 : UINT32_MAX);
+      return;
+    }
+    if (std::holds_alternative< s64 >(value.mData) && AsInteger(value) == 0) {
+      Word(m_interchange ? 1 : 4, m_interchange ? 3 : 0);
+      return;
+    }
+    auto ref = typed ? ParseTypedReference(value) : ParseChildPath(value, type);
+    auto id = PrimeAssetId(ref.identity);
+    if (!m_interchange) {
+      if (m_visit)
+        m_visit(typed ? value : MakeTuple(type, value));
+      Word(4, id);
+      return;
+    }
+    const auto& link = typed && AsTuple(value).size() == 2 ? AsTuple(value)[1] : value;
+    if (std::holds_alternative< s64 >(link.mData)) {
+      Word(1, 5);
+      Word(4, id);
+      return;
+    }
+    auto path = MakeValue(ref.document);
+    if (std::holds_alternative< std::string >(link.mData))
+      Word(1, 4);
+    else {
+      Word(1, 1);
+      Word(4, id);
+    }
+    String(path);
   }
   u32 Count(size_t count) {
     Require(count <= UINT32_MAX, "too many entries");
@@ -198,7 +212,8 @@ public:
           String(value);
           PrimeAssetId(AsString(value));
         }
-        section.mProperties.push_back({"resourceIdentity", std::move(value), {}});
+        section.mProperties.push_back(
+            {kind == 1 ? "assetID" : "resourceIdentity", std::move(value), {}});
       }
     } else if (present) {
       auto& v = section.mProperties[1].mValue;
@@ -243,12 +258,19 @@ public:
 
 class CRecord {
   CFields& m_io;
+  Value& m_value;
+  std::string m_kind;
+  std::span< const u8 > m_start;
   Tuple& m_members;
   size_t m_next = 0;
 
 public:
-  CRecord(CFields& io, Value& v)
-  : m_io(io), m_members([&]() -> Tuple& {
+  CRecord(CFields& io, Value& v, std::string kind = {})
+  : m_io(io)
+  , m_value(v)
+  , m_kind(std::move(kind))
+  , m_start(io.InputTail())
+  , m_members([&]() -> Tuple& {
     if (io.Reading())
       v = Value(Tuple{});
     return std::get< Tuple >(v.mData);
@@ -267,14 +289,21 @@ public:
   void Ref(std::string name, std::string type) { m_io.Ref(Field(name), type); }
   template < class F >
   void Array(std::string name, F item) {
-    m_io.Array(Field(name), item);
+    auto start = m_io.InputTail();
+    auto& value = Field(name);
+    m_io.Array(value, item);
+    if (!m_kind.empty())
+      m_io.Complete(m_kind + "." + name, start, value);
   }
-  void End() { Require(m_next == m_members.size(), "unexpected fields in Prime record"); }
+  void End() {
+    Require(m_next == m_members.size(), "unexpected fields in Prime record");
+    m_io.Complete(m_kind, m_start, m_value);
+  }
 };
 
 void Anim(CFields& io, Value& value, unsigned depth = 0) {
   Require(depth < 96, "meta-animation nesting limit");
-  CRecord r(io, value);
+  CRecord r(io, value, "MetaAnimation");
   auto child = [&](Value& v) { Anim(io, v, depth + 1); };
   switch (r.Number("kind")) {
   case 0:
@@ -293,7 +322,7 @@ void Anim(CFields& io, Value& value, unsigned depth = 0) {
     break;
   case 3:
     r.Array("choices", [&](Value& v) {
-      CRecord c(io, v);
+      CRecord c(io, v, "WeightedAnimation");
       child(c.Field("animation"));
       c.Number("weight");
       c.End();
@@ -308,7 +337,7 @@ void Anim(CFields& io, Value& value, unsigned depth = 0) {
   r.End();
 }
 void Transition(CFields& io, Value& value) {
-  CRecord r(io, value);
+  CRecord r(io, value, "MetaTransition");
   switch (r.Number("kind")) {
   case 0:
     Anim(io, r.Field("animation"));
@@ -329,6 +358,7 @@ void Transition(CFields& io, Value& value) {
   r.End();
 }
 void Pas(CFields& io, Value& value) {
+  auto start = io.InputTail();
   Value magic = MakeValue(std::string("PAS4"));
   io.String(magic, 4);
   Require(AsString(magic) == "PAS4", "invalid PAS database");
@@ -339,7 +369,7 @@ void Pas(CFields& io, Value& value) {
   io.Array(
       std::get< Tuple >(std::get< Tuple >(value.mData)[0].mData)[1],
       [&](Value& sv) {
-        CRecord state(io, sv);
+        CRecord state(io, sv, "PASState");
         state.Number("state");
         auto& pv = state.Field("parameters");
         auto pc = io.Count(io.Reading() ? 0 : AsTuple(pv).size());
@@ -364,7 +394,7 @@ void Pas(CFields& io, Value& value) {
         io.Array(
             std::get< Tuple >(fields[1].mData)[1],
             [&](Value& x) {
-              CRecord p(io, x);
+              CRecord p(io, x, "PASParameter");
               auto kind = p.Number("type");
               Require(kind <= 4, "unknown PAS parameter type");
               kinds.push_back(kind);
@@ -378,7 +408,10 @@ void Pas(CFields& io, Value& value) {
         io.Array(
             std::get< Tuple >(fields[2].mData)[1],
             [&](Value& x) {
-              CRecord a(io, x);
+              std::string schema = "PASAnimation";
+              for (auto k : kinds)
+                schema += char(48 + k);
+              CRecord a(io, x, schema);
               a.Number("id");
               size_t i = 0;
               io.Array(a.Field("values"), [&](Value& f) { param(kinds[i++], f); }, pc);
@@ -389,9 +422,10 @@ void Pas(CFields& io, Value& value) {
       },
       count);
   r.End();
+  io.Complete("PASDatabase", start, value);
 }
 void Character(CFields& io, Value& value) {
-  CRecord r(io, value);
+  CRecord r(io, value, "Character");
   r.Number("id");
   auto version = r.Number("version", 2);
   Require(version >= 1 && version <= 6, "unsupported Prime character revision");
@@ -400,7 +434,7 @@ void Character(CFields& io, Value& value) {
   r.Ref("skin", "CSKR");
   r.Ref("skeleton", "CINF");
   r.Array("animationNames", [&](Value& v) {
-    CRecord a(io, v);
+    CRecord a(io, v, "AnimationName");
     a.Number("id");
     a.String("qualifier");
     a.String("name");
@@ -418,16 +452,16 @@ void Character(CFields& io, Value& value) {
   r.Number("unknown1");
   if (version >= 2) {
     r.Array("bounds", [&](Value& v) {
-      CRecord b(io, v);
+      CRecord b(io, v, "AnimationBounds");
       b.String("name");
       io.Array(b.Field("aabb"), [&](Value& f) { io.Real(f); }, 6);
       b.End();
     });
     r.Array("effects", [&](Value& v) {
-      CRecord e(io, v);
+      CRecord e(io, v, "Effect");
       e.String("name");
       e.Array("components", [&](Value& x) {
-        CRecord c(io, x);
+        CRecord c(io, x, "EffectComponent");
         c.String("name");
         auto& t = c.Field("type");
         io.String(t, 4);
@@ -451,17 +485,17 @@ void Character(CFields& io, Value& value) {
   r.End();
 }
 void Set(CFields& io, Value& value) {
-  CRecord r(io, value);
+  CRecord r(io, value, "AnimationSet");
   auto count = r.Number("tableCount", 2);
   Require(count >= 1 && count <= 4, "unsupported Prime animation set table count");
   r.Array("animations", [&](Value& v) {
-    CRecord a(io, v);
+    CRecord a(io, v, "NamedAnimation");
     a.String("name");
     Anim(io, a.Field("meta"));
     a.End();
   });
   r.Array("transitions", [&](Value& v) {
-    CRecord t(io, v);
+    CRecord t(io, v, "Transition");
     t.Number("unknown");
     t.Number("from");
     t.Number("to");
@@ -471,7 +505,7 @@ void Set(CFields& io, Value& value) {
   Transition(io, r.Field("defaultTransition"));
   if (count >= 2) {
     r.Array("additive", [&](Value& v) {
-      CRecord a(io, v);
+      CRecord a(io, v, "AdditiveAnimation");
       a.Number("id");
       a.Real("fadeIn");
       a.Real("fadeOut");
@@ -482,14 +516,14 @@ void Set(CFields& io, Value& value) {
   }
   if (count >= 3)
     r.Array("halfTransitions", [&](Value& v) {
-      CRecord h(io, v);
+      CRecord h(io, v, "HalfTransition");
       h.Number("id");
       Transition(io, h.Field("transition"));
       h.End();
     });
   if (count >= 4)
     r.Array("resources", [&](Value& v) {
-      CRecord p(io, v);
+      CRecord p(io, v, "AnimationEventPair");
       p.Ref("animation", "ANIM");
       p.Ref("event", "EVNT");
       p.End();
@@ -609,10 +643,15 @@ void Transfer(CFields& io, Document& doc, Asset kind) {
           "invalid Prime section");
   bool hasIdentity = sec.mProperties.size() == 2;
   if (hasIdentity)
-    Require(sec.mProperties.back().mName == "resourceIdentity", "invalid identity field");
+    Require(sec.mProperties.back().mName == "resourceIdentity" ||
+                sec.mProperties.back().mName == "assetID",
+            "invalid identity field");
   io.Identity(sec, hasIdentity);
   if (ancs)
-    Require(io.Word(2, 1) == 1 && io.Word(2, 1) == 1, "unsupported ANCS version");
+    Require(io.Word(2, 1) == 1, "unsupported ANCS version");
+  auto charStart = io.InputTail();
+  if (ancs)
+    Require(io.Word(2, 1) == 1, "unsupported character set version");
   auto count = kind == Asset::Events ? 1 : io.Count(sec.mRows.size());
   if (!io.Reading())
     Require(count == sec.mRows.size(), "incorrect Prime record count");
@@ -636,9 +675,18 @@ void Transfer(CFields& io, Document& doc, Asset kind) {
       if (!io.Reading())
         typeField = MakeValue(ReadReference(row[0]).type.toString());
       io.String(typeField, 4);
-      io.Ref(row[0], AsString(typeField));
+      io.Ref(row[0], AsString(typeField), true);
       Require(!std::holds_alternative< std::nullptr_t >(row[0].mData), "null DGRP member");
     }
+  }
+  if (ancs && io.part) {
+    Tuple rows;
+    for (auto& row : sec.mRows)
+      rows.push_back(std::move(row.mFields[0]));
+    Value characters(std::move(rows));
+    io.Complete("CharacterSet", charStart, characters);
+    sec.mRows.clear();
+    AddRow(sec, {std::move(characters)});
   }
   if (extraSection) {
     auto& set = doc.mSections[1];
@@ -673,6 +721,119 @@ void Transfer(CFields& io, Document& doc, Asset kind) {
     Require(io.Remaining() == 0, "unexpected trailing data");
 }
 
+// RPRT stores editable named fields and their scalar types in the selected CHIRB endian.
+void PartValue(CFields& io, Value& v, unsigned depth = 0) {
+  Require(depth < 256, "ANCS component nesting limit");
+  u32 tag = 0;
+  if (!io.Reading()) {
+    if (std::holds_alternative< bool >(v.mData))
+      tag = 1;
+    else if (std::holds_alternative< s64 >(v.mData))
+      tag = 2;
+    else if (std::holds_alternative< double >(v.mData))
+      tag = 3;
+    else if (std::holds_alternative< std::string >(v.mData))
+      tag = 4;
+    else if (std::holds_alternative< Tuple >(v.mData))
+      tag = 5;
+    else
+      Require(std::holds_alternative< std::nullptr_t >(v.mData), "unsupported component field");
+  }
+  tag = io.Word(1, tag);
+  switch (tag) {
+  case 0:
+    v = Value();
+    break;
+  case 1: {
+    auto b = io.Word(1, !io.Reading() && AsBool(v));
+    Require(b < 2, "invalid boolean");
+    v = MakeValue(bool(b));
+    break;
+  }
+  case 2:
+  case 3: {
+    u64 bits = 0;
+    if (!io.Reading())
+      bits = tag == 2 ? std::bit_cast< u64 >(AsInteger(v))
+                      : std::bit_cast< u64 >(std::get< double >(v.mData));
+    u32 hi = io.Word(4, bits >> 32), lo = io.Word(4, u32(bits));
+    bits = (u64(hi) << 32) | lo;
+    v = tag == 2 ? MakeValue(std::bit_cast< s64 >(bits)) : MakeValue(std::bit_cast< double >(bits));
+    break;
+  }
+  case 4:
+    io.String(v);
+    return;
+  case 5:
+    io.Array(v, [&](Value& child) { PartValue(io, child, depth + 1); });
+    return;
+  default:
+    throw std::runtime_error("unknown component field type");
+  }
+}
+
+void PartTransfer(CFields& io, Document& doc) {
+  if (io.Reading()) {
+    doc.mTypeName = "retro_ancs_part";
+    doc.mSections.emplace_back().mName = "component";
+    AddRow(doc.mSections[0], {Value(), Value()});
+  }
+  Require(doc.mTypeName == "retro_ancs_part" && doc.mIncludes.empty() && doc.mUserData.empty() &&
+              doc.mSections.size() == 1,
+          "invalid ANCS component");
+  auto& sec = doc.mSections.front();
+  Require(sec.mName == "component" && sec.mProperties.empty() && sec.mRows.size() == 1 &&
+              sec.mRows.front().mFields.size() == 2,
+          "invalid component row");
+  auto& f = sec.mRows.front().mFields;
+  io.String(f[0]);
+  PartValue(io, f[1]);
+}
+bool HasSetRefs(const Document& doc) {
+  return doc.mSections.size() == 2 && doc.mSections[0].mRows.size() == 1 &&
+         doc.mSections[0].mRows[0].mFields.size() == 1 &&
+         IsPartReference(doc.mSections[0].mRows[0].mFields[0], "CharacterSet");
+}
+void SetRefsTransfer(CFields& io, Document& doc) {
+  if (io.Reading())
+    doc.mTypeName = "retro_ancs";
+  else
+    Require(doc.mIncludes.empty() && doc.mUserData.empty() && doc.mSections.size() == 2,
+            "invalid ANCS root");
+  for (unsigned i = 0; i < 2; ++i) {
+    const std::string name = i ? "animation_set" : "character_set",
+                      kind = i ? "AnimationSet" : "CharacterSet";
+    auto& s = io.Reading() ? doc.mSections.emplace_back() : doc.mSections[i];
+    if (io.Reading()) {
+      s.mName = name;
+      AddRow(s, {Value()});
+      if (!i)
+        s.mProperties.push_back({"nativeAlignment", Value(), {}});
+    }
+    Require(s.mName == name && s.mRows.size() == 1 && s.mRows[0].mFields.size() == 1,
+            "invalid ANCS set");
+    if (!i) {
+      Require(!s.mProperties.empty() && s.mProperties[0].mName == "nativeAlignment" &&
+                  s.mProperties.size() <= 2 &&
+                  (s.mProperties.size() == 1 || s.mProperties[1].mName == "resourceIdentity" ||
+                   s.mProperties[1].mName == "assetID"),
+              "invalid ANCS properties");
+      io.Identity(s, s.mProperties.size() == 2);
+      io.Padding(s.mProperties[0].mValue);
+    } else
+      Require(s.mProperties.empty(), "invalid animation set properties");
+    auto& v = s.mRows[0].mFields[0];
+    Value path;
+    if (!io.Reading()) {
+      Require(IsPartReference(v, kind), "invalid ANCS set reference");
+      path = v;
+    }
+    io.String(path);
+    if (io.Reading())
+      v = path;
+  }
+}
+
 template < Asset Kind >
 class CPrimeSection final : public binary::ChirpBinarySection {
 public:
@@ -680,23 +841,39 @@ public:
   Document document;
   s64 SeekToChunk(binary::SectionReader&, u8, u32) override { return -1; }
   bool Import(binary::SectionReader& in) override {
-    if (m_versionMajor || m_versionMinor != 1 || m_elementCount != 1)
+    constexpr unsigned latest =
+        Kind == Asset::Ancs ? 3 : (Kind == Asset::Group || Kind == Asset::Events ? 2 : 1);
+    if (m_versionMajor || !m_versionMinor || m_versionMinor > latest || m_size < 16 ||
+        m_elementCount != 1)
       return false;
     std::vector< u8 > bytes(m_size - 16);
     if (in.readUBytesToBuf(bytes.data(), bytes.size()) != bytes.size())
       return false;
     CFields io(std::span< const u8 >(bytes), in.endian() == athena::Endian::Little, true);
-    Transfer(io, document, Kind);
+    if constexpr (Kind == Asset::Part)
+      PartTransfer(io, document);
+    else if (Kind == Asset::Ancs && m_versionMinor == 2)
+      SetRefsTransfer(io, document);
+    else
+      Transfer(io, document, Kind);
+    Require(!io.Remaining(), "unexpected trailing section data");
     return true;
   }
   bool Export(binary::SectionWriter& out) override {
     std::vector< u8 > bytes;
     CFields io(bytes, out.endian() == athena::Endian::Little, true);
-    Transfer(io, document, Kind);
+    bool refs = Kind == Asset::Ancs && HasSetRefs(document);
+    if constexpr (Kind == Asset::Part)
+      PartTransfer(io, document);
+    else if (refs)
+      SetRefsTransfer(io, document);
+    else
+      Transfer(io, document, Kind);
     Require(bytes.size() <= UINT32_MAX - 16, "Prime section too large");
     out.writeFourCC(FormatOf(Kind).code);
     out.writeUint16(0);
-    out.writeUint16(1);
+    out.writeUint16(Kind == Asset::Ancs ? (refs ? 2 : 3)
+                                        : (Kind == Asset::Group || Kind == Asset::Events ? 2 : 1));
     out.writeUint32(bytes.size() + 16);
     out.writeUint32(1);
     out.writeUBytes(bytes.data(), bytes.size());
@@ -714,8 +891,10 @@ void Register() {
           [](u64 o, u32 s, u32 n, u16 a, u16 b) { return std::make_unique< T >(o, s, n, a, b); }),
       "Prime section registration failed");
 }
-Document DecodeNative(std::span< const u8 > bytes, const RefResolver& resolve, Asset kind) {
+Document DecodeNative(std::span< const u8 > bytes, const RefResolver& resolve, Asset kind,
+                      const PartCallback& part) {
   CFields io(bytes, false, false, resolve);
+  io.part = part;
   Document doc;
   Transfer(io, doc, kind);
   return doc;
@@ -728,12 +907,82 @@ std::vector< u8 > EncodeNative(Document doc, Asset kind,
   return bytes;
 }
 } // namespace
+bool EmptyAncsComponent(std::string_view kind, const Value& v) {
+  const auto& fields = AsTuple(v);
+  if (fields.empty())
+    return true;
+  if (kind == "PASDatabase")
+    return AsTuple(AsTuple(fields[0])[1]).empty() && AsInteger(AsTuple(fields[1])[1]) == UINT32_MAX;
+  if (kind != "AnimationSet")
+    return false;
+  for (const auto& field : fields) {
+    const auto& pair = AsTuple(field);
+    const auto& name = AsString(pair[0]);
+    auto& value = pair[1];
+    if (name == "tableCount")
+      continue;
+    if (name == "defaultTransition") {
+      if (AsInteger(AsTuple(AsTuple(value)[0])[1]) != 3)
+        return false;
+    } else if (name == "defaultFadeIn" || name == "defaultFadeOut") {
+      if (AsFloat(value) != 0)
+        return false;
+    } else if (!AsTuple(value).empty())
+      return false;
+  }
+  return true;
+}
+
+bool EmptyPrimeResource(const SObjectTag& tag, std::span< const u8 > bytes) {
+  if (bytes.empty())
+    return true;
+  // Minimum empty records contain counts, a revision and possibly alignment.
+  // Limit the structural check to payloads that can describe an empty resource.
+  if (bytes.size() > 96)
+    return false;
+  if (tag.type != "EVNT" && tag.type != "DGRP" && tag.type != "CINF" && tag.type != "CSKR" &&
+      tag.type != "ANCS")
+    return false;
+  auto type = "retro_" + tag.type.toString();
+  std::ranges::transform(type, type.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+  auto doc = ReadPrimeAsset(
+      type, bytes, [](const SObjectTag& child) { return DescribePrimeReference(child, nullptr); });
+  auto& rows = doc.mSections.front().mRows;
+  if (tag.type == "EVNT") {
+    for (auto& field : AsTuple(rows.front().mFields.front())) {
+      auto& pair = AsTuple(field);
+      if (AsString(pair[0]) != "version" && !AsTuple(pair[1]).empty())
+        return false;
+    }
+    return true;
+  }
+  if (!rows.empty())
+    return false;
+  if (tag.type == "DGRP")
+    return true;
+  auto& footer = doc.mSections[1].mRows.front().mFields.front();
+  if (tag.type == "ANCS")
+    return EmptyAncsComponent("AnimationSet", footer);
+  for (auto& field : AsTuple(footer)) {
+    auto& v = AsTuple(field)[1];
+    if (tag.type == "CINF") {
+      if (!AsTuple(v).empty())
+        return false;
+    } else {
+      auto& descriptor = AsTuple(v);
+      auto count = AsInteger(AsTuple(descriptor[0])[1]);
+      if (count != 0 && !(count == UINT32_MAX && AsInteger(AsTuple(descriptor[1])[1]) == 0))
+        return false;
+    }
+  }
+  return true;
+}
 bool IsPrimeDocument(std::string_view type) {
   return std::ranges::any_of(formats, [&](const auto& f) { return f.type == type; });
 }
 Document ReadPrimeAsset(std::string_view type, std::span< const u8 > bytes,
-                        const RefResolver& resolve) {
-  return DecodeNative(bytes, resolve, GetKind(type));
+                        const RefResolver& resolve, const PartCallback& part) {
+  return DecodeNative(bytes, resolve, GetKind(type), part);
 }
 std::vector< u8 > CookPrimeAsset(const Document& doc,
                                  const std::function< void(const Value&) >& visit) {
@@ -746,6 +995,7 @@ void RegisterPrimeSections() {
     Register< Asset::Skeleton >();
     Register< Asset::Skin >();
     Register< Asset::Events >();
+    Register< Asset::Part >();
     return true;
   }();
   (void)registered;
@@ -769,6 +1019,9 @@ binary::ChirpBinary EncodePrime(const Document& doc) {
   case Asset::Skin:
     add.operator()< Asset::Skin >();
     break;
+  case Asset::Part:
+    add.operator()< Asset::Part >();
+    break;
   case Asset::Events:
     add.operator()< Asset::Events >();
     break;
@@ -790,6 +1043,8 @@ Document DecodePrime(binary::ChirpBinary& file, const fs::path&, std::string_vie
     return read.operator()< Asset::Skeleton >();
   case Asset::Skin:
     return read.operator()< Asset::Skin >();
+  case Asset::Part:
+    return read.operator()< Asset::Part >();
   case Asset::Events:
     return read.operator()< Asset::Events >();
   }

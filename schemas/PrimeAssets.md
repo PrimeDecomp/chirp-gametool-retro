@@ -4,41 +4,52 @@ The Retro adapter reads and writes the following CHIRM document types. Each bina
 uses CHIRB's selected byte order. The native Prime 1 cooker uses big endian. All offsets
 and array sizes in these formats come from the authored fields or array lengths.
 
-| CHIRM | CHIRB section 0.1 | Text sections, in order |
+| CHIRM | CHIRB section | Text sections, in order |
 | --- | --- | --- |
 | retro_ancs | RACS | character_set, animation_set |
+| retro_ancs_part | RPRT | component |
 | retro_cinf | RCIN | bones, bone_directory |
 | retro_cskr | RCSK | vertex_groups, footer |
 | retro_evnt | REVT | events |
 | retro_dgrp | RDGP | members |
 | retro_pak | Text manifest | named_resources |
 
-The first section of each standalone binary asset has a nativeAlignment property of 1 or 32.
-A resource exported from a PAK also has a resourceIdentity property. A known identity is the
-original cooked path, including the dollar sign, slash and native extension. An unknown identity
-is the original unsigned 32-bit ID. The cooker calculates the Prime CRC32 over the ASCII-lowercased
-UTF-8 bytes of a cooked path, with initial value 0xffffffff and no final XOR. An authoring filename
-may differ from the cooked path.
+Native assets have a nativeAlignment property of 1 or 32. A mapped child reference contains
+only its project-relative CHIRM filename, including the native extension. For example:
 
-A child reference is a tuple of (FourCC, identity, project CHIRM path). References to the same
-CHIRM may have different identities. In nullable ANCS fields, null represents native 0xffffffff
-and integer 0 represents native zero. The native cooker preserves both spellings.
-CHIRB reference kinds are byte 0 for null, 1 for a 32-bit ID, 2 for a cooked path, and 3 for
-native zero. Kinds 1 and 2 are followed by their identity and a NUL-terminated CHIRM path.
-The dedicated section payload starts with a document identity kind (0 absent, 1 ID, 2 path)
-and the corresponding value. The final byte specifies native alignment. Strings are
-NUL-terminated, FourCCs occupy four bytes, and the Prime records between those fields follow
-their native field order with typed child references.
+```text
+("animation", "$/Characters/Samus/cooked/B_ready_samus.ani.chirm")
+```
+
+The cooker removes the last `.chirm`, folds ASCII letters to lowercase and computes Prime CRC32
+with initial register 0xffffffff and no final XOR. An unmapped child is its original numeric asset ID. Its default
+document is `$/assets/<FourCC>/<8-digit-hex-ID>.chirm`. If an ID uses a named or shared
+document, a `retro_resource_paths` text index supplies its path. Rows contain FourCC, ID
+and CHIRM path. The PAK manifest's optional `resourcePaths` property points to this index.
+Single-asset projects use `$/resource_paths.chirm` if they need an index. Distinct IDs
+can resolve to the same editable payload.
+Heterogeneous PAK and DGRP lists retain the native FourCC alongside the reference.
+The writer omits the document identity for a canonical path and writes an `assetID` property
+for an unmapped Prime document. Imported legacy three-field references remain readable.
+In nullable ANCS fields, null denotes 0xffffffff and integer zero denotes native zero.
+
+RPRT 0.1 stores a NUL-terminated component kind and one typed value. Value tags 0 through 5
+select null, Boolean byte, signed 64-bit integer, IEEE binary64, NUL-terminated string and
+counted tuple. The two 32-bit words of each 64-bit scalar are high word first, each in the
+CHIRB byte order. RACS 0.2 stores document identity, native alignment and the two NUL-terminated
+set references. RACS 0.3 stores inline sets. RDGP and REVT 0.2 add reference kind 4 for a
+single path and kind 5 for an unsigned 32-bit asset ID. Kind 1 carries a numeric ID and path, kind 2 a legacy cooked path and document
+path, kind 0 null and kind 3 native zero. Readers also accept the original section revisions.
 
 ## Character, skeleton and skin
 
-Each character_set row is an ordered record of (field name, value) pairs. It contains the
+An inline character row is an ordered record of (field name, value) pairs. It contains the
 character ID, revision, name, model, skin, skeleton, animation names, PAS database, particle
 references and flags. Character revisions 2–6 also carry bounds and effects, revisions 4–6
 add frozen model and skin, revisions 5–6 add animation IDs, and revision 6 adds particle flags.
 The animation_set row contains the table count, named meta-animation trees, transitions and
 default transition. Tables 2, 3 and 4 add additive settings, half transitions and ANIM/EVNT
-pairs respectively. ANCS owns these records. Each ANIM child has a zero-byte CHIRM.
+pairs respectively. Each root section references its component document. A component has one row containing its kind and value. A repeated populated record or list may be replaced by its component path. Empty sets belong to their individual ANCS, and empty nested records stay inline. Each ANIM child has a zero-byte CHIRM.
 
 A CINF bone row contains its ID, parent, position and linked bone IDs. The bone_directory row
 contains build order and name-to-bone entries. Each CSKR vertex group has ordered bone/weight
@@ -57,8 +68,16 @@ the string "reference" and a child reference. An inline group row contains the n
 standalone DGRP stores one member reference per row. The PAK manifest contains only named
 roots. Referenced documents supply the dependency graph.
 
-Across the PAKs supplied to one export, resources are bucketed by FourCC and XXH64 of their
-decompressed native bytes with seed zero. Contents must compare equal before paths are shared.
-Named, project-root DGRPs used in one PAK are inline. A DGRP shared across PAKs gets a
-standalone CHIRM even at the project root. Nested DGRPs are referenced by file. Empty ANIM
-output is generated after deduplication, which keeps distinct animations separate.
+The uncooker indexes each archive by FourCC and asset ID before visiting the data. Physical
+seek copies contribute one logical entry. The project-wide preprocessing pass compares
+decompressed native bytes using seed-zero XXH64 within each eligible resource type and confirms
+every hash match by comparing the original bytes. Each unique parent contributes its outgoing
+edges once. References from another PAK also record that PAK as an owner. The write pass starts
+after all candidate paths and DGRP owners have been determined.
+
+Canonical files retain their paths. Distinct empty resources retain their identities. An EVNT
+with no events is empty in both revisions, including native alignment bytes. DGRPs without
+members and PAS databases with zero states and the unset default also have no authored
+contents. Populated anim clips are compared before their zero-byte authoring placeholders are
+written. A root-level named DGRP used by a single archive is inline. A shared DGRP is a
+standalone file, including at project root. PAK manifests list only named resources.

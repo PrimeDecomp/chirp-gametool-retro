@@ -71,14 +71,17 @@ def test(tool, work):
     shared = list(project.glob("DGRP_Test.chirm"))
     assert len(shared) == 1
     reference = '"$/' + shared[0].relative_to(project).as_posix() + '"'
-    assert left.count(reference) == right.count(reference) == 1
+    assert all(reference in (project / (pak + ".resource_paths.chirm")).read_text() for pak in ("A.pak","B.pak"))
     assert left.count('"group"') == 1 and '"group"' not in right
     assert left.count('"$/DGRP_Test"') == 1 and 'ANIM' not in left
     source = project / "assets/ANCS/00000011.chirm"
     files = [p for p in project.rglob("*.chirm") if not p.stat().st_size]
-    assert len(files) == 2 and any(p.name == "Idle.ani.chirm" for p in files)
+    assert len(files) == 3 and any(p.name == "Idle.ani.chirm" for p in files)
     members = shared[0].read_text()
-    assert members.count(path + ".chirm") == 2 and path in source.read_text()
+    assert members.count(path + ".chirm") == 1
+    animation_set = next(project.glob("components/ANCS/AnimationSet/*.chirm")).read_text()
+    assert '"' + path + '.chirm"' in animation_set
+    assert '"' + path + '"' not in animation_set and '"ANIM"' not in animation_set
     for endian in ("little", "big"):
         for doc, ext, expected in [(source, "ANCS", ancs), (shared[0], "DGRP", deps)]:
             binary = work / f"{ext}-{endian}.chirb"
@@ -87,8 +90,48 @@ def test(tool, work):
             run("produce", doc, binary, "--endian", endian)
             assert b"CUSR" not in binary.read_bytes()
             run("consume", binary, text, "--endian", endian)
-            run("cook", text, cooked)
+            run("cook", text, cooked, "--project-root", project)
             assert cooked.read_bytes() == expected
+    for doc in (project / "components").rglob("*.chirm"):
+        for endian in ("little", "big"):
+            binary = work / "component.chirb"
+            decoded = work / "component.chirm"
+            run("produce", doc, binary, "--endian", endian)
+            run("consume", binary, decoded, "--endian", endian)
+            assert decoded.read_bytes() == doc.read_bytes()
+
+    # Seek copies, aliases and cross-PAK copies of one complete ANCS have one set of children.
+    duplicate = work / "World1.pak"
+    another = work / "World2.pak"
+    seek = [(("ANCS", 17), ancs, False), (("ANCS", 17), ancs, True)]
+    archive(duplicate, [("Character", ("ANCS", 17)), ("Alias", ("ANCS", 18))],
+            [*seek, (("ANCS", 18), ancs, True), *anims])
+    archive(another, [("Shared", ("ANCS", 17))], [*seek, *anims])
+    def contents(folder):
+        return {f.relative_to(folder): f.read_bytes() for f in folder.rglob("*.chirm")}
+    for order, mounts in enumerate(((duplicate, another), (another, duplicate))):
+        target = work / f"worlds-{order}"
+        run("uncook-paks", target, *mounts, "--name-map", names)
+        assert len(list(target.glob("assets/ANCS/*.chirm"))) == 1
+        assert len(list(target.glob("components/ANCS/*/*.chirm"))) == 2
+    assert contents(work / "worlds-0") == contents(work / "worlds-1")
+
+    # Change only the character name. The two distinct character definitions share a PAS.
+    # Their identical animation set is traversed once, leaving its children inline.
+    variation = ancs.replace(b"Test\0", b"Else\0", 1)
+    archive(another, [("Other", ("ANCS", 22))], [(("ANCS", 22), variation, True), *anims])
+    varied = work / "variation"
+    run("uncook-paks", varied, duplicate, another)
+    assert len(list(varied.glob("components/ANCS/PASDatabase/*.chirm"))) == 1
+    assert len(list(varied.glob("components/ANCS/AnimationSet/*.chirm"))) == 1
+    assert not list(varied.glob("components/ANCS/NamedAnimation/*.chirm"))
+    pas = next(varied.glob("components/ANCS/PASDatabase/*.chirm"))
+    pas.write_text(pas.read_text().replace('"defaultState", 0', '"defaultState", 1'))
+    for doc in varied.glob("assets/ANCS/*.chirm"):
+        native = work / (doc.stem + ".ANCS")
+        run("cook", doc, native, "--project-root", varied)
+        expected = variation if doc.stem == "00000016" else ancs
+        assert native.read_bytes() == expected.replace(b"PAS4" + word(1, 0), b"PAS4" + word(1, 1))
     native_anims = work / "native-anims"
     native_anims.mkdir()
     for (_, asset), data, _ in anims:
@@ -113,6 +156,36 @@ def test(tool, work):
     result = subprocess.run([tool, "uncook-paks", refused, malformed], capture_output=True)
     assert result.returncode and b"duplicate PAK resource name" in result.stderr and not refused.exists()
 
+    # Empty typed documents preserve identity even when their native headers occupy bytes.
+    events = work / "Events.pak"
+    empty_event = word(2, 0, 0, 0, 0) + bytes([255]) * 12
+    event_ids = [("EVNT", i) for i in (10, 11)]
+    empty_anims = [("ANIM", i) for i in (20, 21)]
+    archive(events, [(str(i), tag) for i, tag in enumerate(event_ids + empty_anims)],
+            [(tag, empty_event, bool(i)) for i, tag in enumerate(event_ids)] +
+            [(tag, b"", bool(i)) for i, tag in enumerate(empty_anims)])
+    empty = work / "empty-assets"
+    run("uncook-paks", empty, events)
+    assert len(list(empty.glob("assets/EVNT/*.chirm"))) == 2
+    assert len(list(empty.glob("assets/ANIM/*.chirm"))) == 2
+    for doc in empty.glob("assets/EVNT/*.chirm"):
+        cooked = work / (doc.stem + ".EVNT")
+        run("cook", doc, cooked)
+        assert cooked.read_bytes() == empty_event
+
+    # Canonical names each retain a document, and unnamed aliases share only with other unnamed assets.
+    cp = ["$/one.ani", "$/two.ani"]
+    ids = [zlib.crc32(x.encode()) ^ 0xffffffff for x in cp] + [88, 89]
+    mapped = work / "canonical.json"
+    mapped.write_text(json.dumps({p: f"{i:08x}" for p, i in zip(cp, ids)}))
+    tagged = [("ANIM", i) for i in ids]
+    archive(events, [(f"Name{i}", t) for i, t in enumerate(tagged)],
+            [(t, b"the same nonempty clip", i % 2) for i, t in enumerate(tagged)])
+    clean = work / "canonical"
+    run("uncook-paks", clean, events, "--name-map", mapped)
+    assert all((clean / (p[2:] + ".chirm")).is_file() for p in cp)
+    assert len(list(clean.glob("assets/ANIM/*.chirm"))) == 1
+
     # One archive can depend on a group stored in another through a nested group.
     indirect = work / "Indirect.pak"
     archive(indirect, [("$/DGRP_Outer", ("DGRP", 55))],
@@ -120,7 +193,7 @@ def test(tool, work):
     cross = work / "cross"
     run("uncook-paks", cross, a, indirect)
     assert (cross / "DGRP_Test.chirm").is_file()
-    assert '"$/DGRP_Test.chirm"' in (cross / "Indirect.pak.chirm").read_text()
+    assert '"$/DGRP_Test.chirm"' in (cross / "Indirect.pak.resource_paths.chirm").read_text()
 
 
 if __name__ == "__main__":

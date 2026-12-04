@@ -40,7 +40,7 @@ SOptions ParseArguments(int argc, char** argv) {
         "usage: retro-chirp produce|consume INPUT OUTPUT [--project-root "
         "DIR] [--endian big|little] [--format "
         "Model|Texture|Material|Armature|RetroTexture|RetroMaterial|RetroMaterialSet|RetroAncs|"
-        "RetroCinf|RetroCskr|RetroDgrp|RetroEvnt] "
+        "RetroCinf|RetroCskr|RetroDgrp|RetroEvnt|RetroAncsPart] "
         "[--texture-definition CHIRM] [--name-map JSON [--asset-id HEX]]\n"
         "       retro-chirp cook INPUT.chirm OUTPUT.{ANCS,CINF,CSKR,DGRP,EVNT,TXTR,PAK} "
         "[--project-root DIR] [--animation-source DIR]\n       retro-chirp uncook-paks "
@@ -113,6 +113,8 @@ SOptions ParseArguments(int argc, char** argv) {
           static_cast< char >(std::tolower(static_cast< unsigned char >(format.front())));
       if (value == "RetroAncs")
         options.documentType = "retro_ancs";
+      else if (value == "RetroAncsPart")
+        options.documentType = "retro_ancs_part";
       else if (value == "RetroCinf")
         options.documentType = "retro_cinf";
       else if (value == "RetroCskr")
@@ -193,6 +195,8 @@ void ConvertFile(const SOptions& options) {
       std::ranges::transform(type, type.begin(),
                              [](unsigned char c) { return char(std::tolower(c)); });
       retro::Require(type == doc.mTypeName, "native output type differs from source document");
+      if (doc.mTypeName == "retro_ancs")
+        retro::ExpandAncs(doc, options.projectRoot);
       auto bytes = retro::CookPrimeAsset(doc);
       output.write(reinterpret_cast< const char* >(bytes.data()), bytes.size());
     }

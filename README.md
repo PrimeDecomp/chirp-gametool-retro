@@ -144,8 +144,15 @@ retro-chirp uncook-paks Project A.pak B.pak --name-map mp_resource_names_confirm
 retro-chirp uncook-asset Samus Metroid2.pak ANCS 77289A4A --name-map mp_resource_names_confirmed.json
 retro-chirp produce character.chirm character.chirb --endian big
 retro-chirp consume character.chirb restored.chirm --endian big
-retro-chirp cook restored.chirm character.ANCS
+retro-chirp cook restored.chirm character.ANCS --project-root Samus
 retro-chirp cook Project/A.pak.chirm rebuilt.pak --project-root Project --animation-source original-animations
+```
+
+To build the complete skinned Samus example, including the nine CMDLs, their GX materials and
+the CMPR texture documents, run the example extractor with the same PAK and verified name map.
+
+```sh
+python3 examples/samus_project.py Metroid2.pak mp_resource_names_confirmed.json Samus --tool ./retro-chirp
 ```
 
 ANCS, CINF, CSKR, EVNT and DGRP support standalone text, binary and native conversion.
