@@ -1,11 +1,15 @@
+from importlib import import_module
+
+import bpy
+
 from . import provider
 
 
 def register():
-    try:
-        import chirp_blender_api as api
-    except ModuleNotFoundError as error:
-        raise RuntimeError("Enable CHIRM Model I/O before Retro CHIRM Materials") from error
+    importer = bpy.types.Operator.bl_rna_get_subclass_py("IMPORT_SCENE_OT_chirm")
+    if importer is None:
+        raise RuntimeError("Enable CHIRM Model I/O before Retro CHIRM Materials")
+    api = import_module(importer.__module__)
     api.register_provider("retro", provider)
     provider.base = api.model
 
