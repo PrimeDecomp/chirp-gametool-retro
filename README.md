@@ -27,7 +27,7 @@ build/retro-chirp produce project/armature.chirm armature.chirb --project-root p
 build/retro-chirp consume armature.chirb extracted/armature.chirm --project-root extracted
 ```
 
-Pass `--endian little` (the default) or `--endian big` on both commands to select the CHIRB byte order. Create the output directory first. By default, `produce` resolves paths relative to the input document's directory. `consume` writes images under the output document's directory. Use `--project-root` to select a different root. Automatic Model detection requires a CGEO mesh section or a CVAT vertex attribute section. Userdata alone does not identify a format. To choose the document type explicitly, pass `--format Model`, `Texture`, `Armature`, or `Material` to `consume`.
+Pass `--endian little` (the default) or `--endian big` on both commands to select the CHIRB byte order. Create the output directory first. By default, `produce` resolves paths relative to the input document's directory. `consume` writes images under the output document's directory. Use `--project-root` to select a different root. Automatic Model detection requires a CGEO mesh section or a CVAT vertex attribute section. A CUSR section identifies a Retro texture only when it contains the Retro texture reference record. To choose the document type explicitly, pass `--format Model`, `Texture`, `Armature`, `Material`, or `RetroTexture` to `consume`.
 
 ## Retro textures
 
@@ -37,7 +37,7 @@ A `retro_texture` CHIRM references separate ordinary `chirp_texture` documents. 
 
 The reference CHIRB carries the component paths and per-level choices in CUSR. Distribute the referenced CHIRMs and image files with it. `retro::LoadRetroTexture` resolves the components for a game tool. `GetPaletteData()` returns the palette entries in row order.
 
-`storedImageBytes` records a short cooked image's exact byte length, including a partial final tile. Dimensions and declared mip count stay intact. When recovering from a single-texture CTEX, supply the component definition to compare its rebuilt bytes with the stored image and infer the length. Supply the actual GX payload extent when extracting from a PAK. A final `0xFF` can also be part of a texel or a CMPR selector.
+`storedImageBytes` records a short cooked image's exact byte length, including a partial final tile. Dimensions and declared mip count stay intact. When recovering from a single-texture CTEX, supply the component definition to compare its rebuilt bytes with the stored image and infer the length. Supply the actual GX payload extent when extracting from a PAK. The original Metroid Prime cooker could truncate texture data. Echoes fixed that bug. Use the resource's logical extent where available and account for the PAK's alignment padding separately. Preserve an ambiguous in-image `0xFF` byte unless the original extent is known.
 
 ```sh
 retro-chirp produce examples/indexed/Checker.chirm checker.chirb --project-root examples/indexed
