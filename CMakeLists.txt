@@ -26,6 +26,27 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
   FetchContent_MakeAvailable(nlohmann_json)
 endif()
 
+find_package(ZLIB REQUIRED)
+find_package(lzokay CONFIG QUIET)
+if(NOT TARGET lzokay::lzokay)
+  include(FetchContent)
+  FetchContent_Declare(lzokay
+    GIT_REPOSITORY https://github.com/AxioDL/lzokay.git
+    GIT_TAG db2df1fcbebc2ed06c10f727f72567d40f06a2be)
+  FetchContent_MakeAvailable(lzokay)
+  add_library(lzokay::lzokay ALIAS lzokay)
+endif()
+if(NOT TARGET nod::nod)
+  find_package(nod 2.0 CONFIG QUIET)
+  if(NOT TARGET nod::nod)
+    include(FetchContent)
+    FetchContent_Declare(nod
+      GIT_REPOSITORY https://github.com/encounter/nod.git
+      GIT_TAG ebd80cac99b48a323200d84365e07a58cc27412d)
+    FetchContent_MakeAvailable(nod)
+  endif()
+endif()
+
 add_library(chirp_retro STATIC
   src/Adapters.cpp
   src/Document.cpp
@@ -35,13 +56,19 @@ add_library(chirp_retro STATIC
   src/TextureMip.cpp
   src/ResourceNames.cpp
   src/MaterialSet.cpp
+  src/ObjectStore.cpp
+  src/PakFactory.cpp
+  src/PakDirectory.cpp
+  src/PakCompression.cpp
+  src/DiscPak.cpp
   src/Material.cpp
   src/Textures.cpp
   src/Userdata.cpp
 )
 add_library(chirp::retro ALIAS chirp_retro)
 target_include_directories(chirp_retro PUBLIC include)
-target_link_libraries(chirp_retro PUBLIC chirp::text PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(chirp_retro PUBLIC chirp::text PRIVATE nlohmann_json::nlohmann_json
+  lzokay::lzokay ZLIB::ZLIB nod::nod)
 target_compile_features(chirp_retro PUBLIC cxx_std_23)
 
 add_executable(retro-chirp src/Main.cpp)
@@ -50,6 +77,11 @@ target_link_libraries(retro-chirp PRIVATE chirp::retro)
 if(PROJECT_IS_TOP_LEVEL)
   include(CTest)
   if(BUILD_TESTING)
+    add_executable(retro-disc-store-test tests/DiscObjectStore.cpp)
+    target_link_libraries(retro-disc-store-test PRIVATE chirp::retro)
+    add_test(NAME retro-disc-store COMMAND retro-disc-store-test
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/Mounts.rvz")
+
     add_executable(retro-material-sets-test tests/MaterialSets.cpp)
     target_link_libraries(retro-material-sets-test PRIVATE chirp::retro)
     add_test(NAME retro-material-sets COMMAND retro-material-sets-test

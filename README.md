@@ -78,3 +78,35 @@ retro-chirp consume default.chirb default.chirm
 ```
 
 Game adapters can call `LoadMaterialSet(path, projectRoot, pools)` to resolve the material graph. Reuse the same pools across loads to share matching bindings, TEV setups and palettes. The material-set test checks both native models' section extents, material offsets, texture slots, GX state and triangle indices against the resolved example.
+
+## Disc resources and game decoders
+
+Game tools mount a loose PAK with `OpenPakFile(path)` or a PAK in a disc's data partition with `OpenDiscPak(image, pakPath)`. The disc source uses encounter/nod and supports RVZ. The directory reader and decompressor are independent arguments to `CPakFactory::AddPak`. Tools can supply either function. When several mounted PAKs contain a resource, the first mount supplies it.
+
+| Retail game | Directory reader | Decompressor |
+| --- | --- | --- |
+| Prime | `ReadPak35` | `DecompressZlib` |
+| Echoes | `ReadPak35` | `DecompressLzo` |
+| Corruption | `ReadPakV2` | `DecompressCmpd` |
+
+The version 2 reader resolves 64-bit IDs and DATA-relative offsets. The CMPD decompressor uses the same segmented LZO implementation as Echoes and copies literal CMPD blocks. Uncompressed entries retain their recorded extent, including archive padding.
+
+Register a shared decoder once and pass that registry to the game registries. A registration in a game registry overrides the inherited decoder for that FourCC. Game decoders receive the resource tag, payload and caller's parameter object. The payload span is valid for the duration of the call. The following example uses decoder functions supplied by the game tools.
+
+```cpp
+using namespace retro;
+auto common = std::make_shared<CResourceDecoders>();
+common->Register(chirp::FourCC("TXTR"), DecodeTexture);
+auto echoes = std::make_shared<CResourceDecoders>(common);
+echoes->Register(chirp::FourCC("CMDL"), DecodeEchoesModel);
+
+auto factory = std::make_shared<CPakFactory>(echoes);
+factory->AddPak(OpenDiscPak(image, "Metroid1.pak"), ReadPak35, DecompressLzo);
+CObjectPool pool(factory);
+auto token = pool.GetObj(modelTag);
+const auto& model = std::any_cast<const Model&>(token.GetObj());
+```
+
+`IObjectStore` provides lookup by tag or PAK name, with optional parameters. Tokens for the same tag share a reference. `GetObj()` on the token locks the decoded object until the token unlocks or is destroyed. `HasObject` checks for a reference or a buildable resource. `ObjectIsLive` checks whether its decoded object is resident.
+
+For a prebuilt encounter/nod installation, point `CMAKE_PREFIX_PATH` at the extracted libnod release. CMake otherwise builds the pinned nod source using Rust. The test image in `tests/fixtures/Mounts.rvz` contains synthetic Prime, Echoes and Corruption PAKs.
