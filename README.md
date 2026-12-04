@@ -33,7 +33,7 @@ Pass `--endian little` (the default) or `--endian big` on both commands to selec
 
 A `retro_texture` CHIRM references separate ordinary `chirp_texture` documents. `CTexture` supplies the GX image and its dimensions. For indexed images, `CGraphicsPalette` supplies a single IA8, RGB565, or RGB5A3 image with its own dimensions. Multiple textures can reference the same palette. The schema for the `@retro` fields is in `schemas/RetroTexture.json`. The complete projects in `examples/indexed` include their source TGAs.
 
-The ordinary `chirp_texture` component owns its mip chain. Its file field accepts a whole-chain DDS/TGA path or one entry per level. A path supplies an authored level and `null` generates it from the preceding level. Retro compares complete GX bytes, including tile padding, when extracting legacy dense pyramids.
+The ordinary `chirp_texture` component owns its mip chain. Its file field accepts a whole-chain DDS/TGA path or one entry per level. A path supplies an authored level. `previous` samples the preceding level, and `root` samples level zero at the target resolution. `null` is accepted as an alias for `previous`. Retro compares complete GX bytes, including tile padding, when extracting legacy dense pyramids.
 
 The reference CHIRB carries the component paths in CUSR. Distribute the referenced CHIRMs and image files with it. `retro::LoadRetroTexture` resolves the components for a game tool. `GetPaletteData()` returns the palette entries in row order.
 

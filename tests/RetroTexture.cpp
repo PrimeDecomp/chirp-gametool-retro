@@ -43,7 +43,7 @@ void TestEmbeddedPyramid(const fs::path& work) {
   retro::WriteDocument(text, doc);
   const auto& levels = std::get< chirp::text::ChirpTextValue::ChirpTextTuple >(
       doc.mSections.front().mRows.front().mFields.back().mData);
-  Check(levels.size() == 3 && std::holds_alternative< std::nullptr_t >(levels[1].mData) &&
+  Check(levels.size() == 3 && std::get< std::string >(levels[1].mData) == "previous" &&
             std::holds_alternative< std::string >(levels[2].mData),
         "incorrect native mip plan");
   const auto roundtrip = root / "round.chirm";
