@@ -53,5 +53,6 @@ struct SMaterialBinding {
 
 using MaterialSet = std::vector< std::shared_ptr< const SMaterialBinding > >;
 MaterialSet LoadMaterialSet(const std::filesystem::path& path,
-                            const std::filesystem::path& projectRoot, SAssetPools& pools);
+                            const std::filesystem::path& projectRoot, SAssetPools& pools,
+                            std::vector< std::string >* labels = nullptr);
 } // namespace retro

@@ -5,7 +5,7 @@ target_link_libraries(_retro PRIVATE chirp::retro)
 
 set(package "${CMAKE_CURRENT_BINARY_DIR}/chirp_retro")
 set_target_properties(_retro PROPERTIES LIBRARY_OUTPUT_DIRECTORY "$<1:${package}>")
-set(files __init__.py provider.py animation.py material_names.py blender_manifest.toml)
+set(files __init__.py provider.py animation.py blender_manifest.toml)
 foreach(file IN LISTS files)
   configure_file(chirp_retro/${file} "${package}/${file}" COPYONLY)
 endforeach()

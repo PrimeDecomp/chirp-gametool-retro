@@ -2,10 +2,10 @@
 
 #include <map>
 #include <string_view>
+#include <vector>
 
 namespace retro {
-// Row comments follow the native field order. CHIRM accepts comments between
-// rows and properties, so a section legend also works in older authoring tools.
+// Recognize section legends emitted by older uncookers when reformatting.
 inline const std::map< std::string_view, std::string_view > kRowGuide = {
     {"character_set", "Character definitions in native order, or a shared CharacterSet CHIRM."},
     {"animation_set", "Playback and transition tables, or a shared AnimationSet CHIRM."},
@@ -47,6 +47,46 @@ inline const std::map< std::string_view, std::string_view > kRowGuide = {
      "range-adjust enable, center, table. Depth: test enable, comparison, write enable, comparison "
      "location."}};
 
+// Positional CHIRM fields in on-disk order. Repeated numerical components share the field label.
+inline const std::map< std::string_view, std::vector< std::string_view > > kRowFields = {
+    {"character_set", {"Ordered character definitions or shared character set."}},
+    {"animation_set", {"Playback and transition tables or shared animation set."}},
+    {"component", {"ANCS component type.", "Editable component contents."}},
+    {"events", {"Timed event tables by payload type."}},
+    {"bones", {"Bone identifier, hierarchy and rest position."}},
+    {"bone_directory", {"Bone build order and name directory."}},
+    {"vertex_groups", {"Skin influences for this run of vertices."}},
+    {"footer", {"First skin footer table.", "Second skin footer table."}},
+    {"members", {"Dependency CHIRM path or original resource ID."}},
+    {"resources",
+     {"Native resource FourCC.", "Original resource ID.", "CHIRM containing the shared resource."}},
+    {"named_resources",
+     {"Unique resource name.", "Inline group or resource reference.",
+      "Resource path or original ID.", "Group members in native order.",
+      "Native group alignment."}},
+    {"userdata", {"Extension namespace.", "Ordered extension fields."}},
+    {"vertex_attributes",
+     {"Vertex attribute semantic.", "Component layout.", "Component storage type.",
+      "Number of fractional bits.", "Vertex attribute values in index order."}},
+    {"meshes",
+     {"Surface name.", "Material slot.", "Minimum XYZ bounds.", "Maximum XYZ bounds.",
+      "Vertex attributes and index modes.",
+      "Primitive batches with corners in vertex descriptor order."}},
+    {"joints",
+     {"Joint name.", "Parent joint index.", "Child joint indices.", "Joint flags.",
+      "Local XYZ translation.", "Local XYZW rotation.", "Local XYZ scale."}},
+    {"skin",
+     {"Joint indices and weights for each vertex.", "Inverse bind matrices in joint order."}},
+    {"textures",
+     {"Texture name.", "Width in pixels.", "Height in pixels.", "Palette entry count.",
+      "Mip level count.", "Image format.", "Palette format.", "Wrap mode along S.",
+      "Wrap mode along T.", "Minification filter.", "Magnification filter.", "Maximum anisotropy.",
+      "Clamp LOD bias.", "Enable edge LOD.", "Minimum LOD.", "Maximum LOD.", "LOD bias.",
+      "Image path or paths in mip order."}},
+    {"materials",
+     {"GX program name.", "TEV stages in evaluation order.", "Texture bindings.",
+      "Texture coordinate generators.", "Texture matrices.", "Lighting channels.",
+      "Indirect texture stages.", "Pixel engine settings."}}};
 inline const std::map< std::string_view, std::string_view > kFieldGuide = {
     {"count", "Number of following rows or entries."},
     {"version", "Format revision controlling which fields are present."},

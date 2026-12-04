@@ -4,6 +4,7 @@
 #include <charconv>
 #include <fstream>
 #include <iostream>
+#include <nlohmann/json.hpp>
 
 namespace retro {
 namespace {
@@ -309,6 +310,18 @@ class CProject {
   CResourceExportPool m_pool;
   const CResourceNames* m_names;
   fs::path m_root;
+  fs::path m_materialCatalog;
+  std::optional< MaterialNames > m_materialNames;
+  std::map< std::string, std::string > m_programs;
+  const MaterialNames& Catalog() {
+    if (!m_materialNames) {
+      std::ifstream input(m_materialCatalog);
+      Require(bool(input),
+              "cannot open Prime material name catalog: " + m_materialCatalog.string());
+      m_materialNames = nlohmann::json::parse(input).get< MaterialNames >();
+    }
+    return *m_materialNames;
+  }
   std::map< std::string, std::set< const SMount* > > m_groupOwners;
   std::set< std::string > m_written;
   std::set< std::string > m_inProgress;
@@ -394,8 +407,8 @@ class CProject {
     auto [entry, first] = m_dependencies.try_emplace(ref.document);
     if (first) {
       auto type = DocumentType(tag);
-      if (tag.type == "CMDL")
-        entry->second = PrimeModelTextures(source->factory.ReadResource(tag));
+      if (tag.type == "CMDL" || tag.type == "MREA")
+        entry->second = PrimeModelTextures(source->factory.ReadResource(tag), tag.type == "MREA");
       else if (IsPrimeDocument(type)) {
         auto bytes = source->factory.ReadResource(tag);
         struct Occurrence {
@@ -470,9 +483,21 @@ class CProject {
     m_inProgress.insert(ref.document);
     if (tag.type == "ANIM")
       Save(ref.document, nullptr);
-    if (tag.type == "CMDL" && Source(mount, tag))
+    if (auto* source = Source(mount, tag); source && (tag.type == "CMDL" || tag.type == "MREA")) {
       for (const auto& texture : m_dependencies.at(ref.document))
         Visit(mount, texture);
+      auto bytes = source->factory.ReadResource(tag);
+      size_t index = 0;
+      for (auto section : PrimeMaterialSections(bytes, tag.type == "MREA")) {
+        auto base = ref.document.substr(0, ref.document.size() - 6) + ".materials";
+        auto folder = index ? base + "/Set " + std::to_string(index) : base;
+        UncookPrimeMaterialSet(
+            section, folder, "Default", Catalog(),
+            [&](const SObjectTag& child) { return Resolve(mount, child); },
+            [&](const std::string& path, const Document& doc) { Save(path, &doc); }, m_programs);
+        ++index;
+      }
+    }
     if (tag.type == "TXTR") {
       if (auto* source = Source(mount, tag)) {
         auto texture = ReadPrimeTexture(source->factory.ReadResource(tag), m_root, ref);
@@ -519,8 +544,9 @@ class CProject {
   }
 
 public:
-  CProject(std::vector< fs::path > inputs, fs::path root, const CResourceNames* names)
-  : m_names(names), m_root(std::move(root)) {
+  CProject(std::vector< fs::path > inputs, fs::path root, const CResourceNames* names,
+           fs::path materialCatalog)
+  : m_names(names), m_root(std::move(root)), m_materialCatalog(std::move(materialCatalog)) {
     for (auto& p : inputs)
       p = fs::canonical(p);
     // Input order establishes mount precedence for single-resource extraction.
@@ -536,7 +562,8 @@ public:
               "requested root asset missing from supplied PAKs");
       Require(rootAsset->type == "ANCS" || rootAsset->type == "CINF" || rootAsset->type == "CSKR" ||
                   rootAsset->type == "DGRP" || rootAsset->type == "EVNT" ||
-                  rootAsset->type == "ANIM" || rootAsset->type == "TXTR",
+                  rootAsset->type == "ANIM" || rootAsset->type == "TXTR" ||
+                  rootAsset->type == "CMDL" || rootAsset->type == "MREA",
               "unsupported standalone asset type");
       Discover(*m_mounts.front(), *rootAsset);
       FinishPlan();
@@ -599,7 +626,8 @@ public:
 };
 } // namespace
 void ExportPrimePaks(std::vector< fs::path > inputs, const fs::path& project,
-                     const CResourceNames* names, std::optional< SObjectTag > rootAsset) {
+                     const CResourceNames* names, std::optional< SObjectTag > rootAsset,
+                     const fs::path& materialCatalog) {
   Require(!inputs.empty(), "expected at least one Prime PAK");
   Require(!fs::exists(project), "output project already exists");
   chirp::ChirpTemporaryFolder staging(project.parent_path());
@@ -607,7 +635,7 @@ void ExportPrimePaks(std::vector< fs::path > inputs, const fs::path& project,
   fs::create_directory(exportRoot);
   if (!rootAsset)
     std::ranges::sort(inputs);
-  CProject(std::move(inputs), exportRoot, names).Export(rootAsset);
+  CProject(std::move(inputs), exportRoot, names, materialCatalog).Export(rootAsset);
   fs::rename(exportRoot, project);
 }
 } // namespace retro

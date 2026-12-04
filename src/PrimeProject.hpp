@@ -12,7 +12,8 @@ SChildReference ParseChildPath(const Value&, std::string_view type);
 SChildReference ParseTypedReference(const Value&);
 SObjectTag ReadReference(const Value& value);
 void ExportPrimePaks(std::vector< fs::path > inputs, const fs::path& project,
-                     const CResourceNames* names, std::optional< SObjectTag > rootAsset = {});
+                     const CResourceNames* names, std::optional< SObjectTag > rootAsset = {},
+                     const fs::path& materialCatalog = {});
 using PartCallback = std::function< void(std::string_view, std::span< const u8 >, Value&) >;
 bool EmptyAncsComponent(std::string_view, const Value&);
 bool EmptyPrimeResource(const SObjectTag&, std::span< const u8 >);
@@ -20,7 +21,13 @@ bool IsPartReference(const Value&, std::string_view kind = {});
 void NormalizePartLinks(Value&, unsigned depth = 0);
 void ConvertMixedLinks(Document&, bool compact);
 void ExpandAncs(Document&, const fs::path&);
-std::vector< SObjectTag > PrimeModelTextures(std::span< const u8 >);
+using MaterialNames = std::map< std::string, std::string >;
+using MaterialWriter = std::function< void(const std::string&, const Document&) >;
+std::vector< std::span< const u8 > > PrimeMaterialSections(std::span< const u8 >, bool area);
+std::vector< SObjectTag > PrimeModelTextures(std::span< const u8 >, bool area);
+void UncookPrimeMaterialSet(std::span< const u8 > section, const std::string& folder,
+                            const std::string& setName, const MaterialNames&, const RefResolver&,
+                            const MaterialWriter&, std::map< std::string, std::string >& programs);
 std::optional< Document > ReadPrimeTexture(std::span< const u8 >, const fs::path&,
                                            const SChildReference&);
 bool IsPrimeDocument(std::string_view type);

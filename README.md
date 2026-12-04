@@ -19,7 +19,7 @@ Configure with CMake 3.25 or later and a C++23 compiler. CMake fetches the pinne
 
 ## Command line
 
-`retro-chirp format INPUT.chirm OUTPUT.chirm` wraps nested tuples and adds field guides.
+`retro-chirp format INPUT.chirm OUTPUT.chirm` adds a `#` comment beside each documented field and keeps a scalar reference with its key.
 It works on individual documents without resolving a project and preserves empty animation placeholders.
 
 ```sh
@@ -124,10 +124,17 @@ const auto& model = std::any_cast<const Model&>(token.GetObj());
 
 For a prebuilt encounter/nod installation, point `CMAKE_PREFIX_PATH` at the extracted libnod release. CMake otherwise builds the pinned nod source using Rust. The test image in `tests/fixtures/Mounts.rvz` contains synthetic Prime, Echoes and Corruption PAKs.
 
-The Blender extension and the Samus project generator name materials from the active GX texture
-stages, blend factors and UV animations. For example, a masked normal-driven environment sample
-is labeled Metallic, and a textured diffuse face is labeled Organic Face. Repeated names within
-a set carry their native slot index. Mesh bindings continue to use the original slot numbers.
+The Prime uncooker looks up each CMDL or MREA material in
+`data/prime1-material-names.json` and writes the name into its binding CHIRM.
+The catalog key is the uppercase seed-zero XXH64 of the native material record followed by
+its bound TXTR IDs as big-endian words in slot order. An unknown key gets the name
+`Material <hash>`. Pass `--material-names FILE.json` to either uncook command to use another
+catalog. Blender reads the authored name and mesh bindings retain their native slot numbers.
+
+Run `python3 tools/analyze_materials.py output.json *.pak --name-map names.json` to rebuild
+the catalog from Prime 1 archives and verified texture names. The offline scan follows TEV
+register use, texture-coordinate sources, UV animation and blending. The scanner needs
+libxxhash. The compiled uncooker reads the resulting JSON directly.
 
 ### Restoring model surfaces in Blender
 

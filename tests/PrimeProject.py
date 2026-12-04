@@ -51,6 +51,28 @@ def test(tool, work):
     def run(*args):
         subprocess.run([tool, *map(str, args)], check=True)
 
+    # The same native material in a model and an area must read the external catalog.
+    record = word(0, 0, 0, 0, 1, 0, 0, 0, 4, 0)
+    material_set = word(0, 1, len(record)) + record
+    cmdl = (word(0xDEADBABE, 2) + bytes(28) + word(1, 1, len(material_set))).ljust(64, b"\0") + material_set
+    mrea = (word(0xDEADBEEF, 15) + bytes(52) + word(1, 0) + bytes(28) + word(len(material_set))).ljust(128, b"\0") + material_set
+    materials_pak = work / "Materials.pak"
+    archive(materials_pak, [], [(("CMDL", 1), cmdl, True), (("MREA", 2), mrea, False)])
+    catalog = work / "catalog.json"
+    catalog.write_text(json.dumps({"1A2DEA9AD7FFD27D": "Authored # name"}))
+    for kind, asset in [("CMDL", 1), ("MREA", 2)]:
+        dest = work / kind
+        run("uncook-asset", dest, materials_pak, kind, f"{asset:08X}", "--material-names", catalog)
+        binding = next(dest.rglob("0 Authored _ name.chirm"))
+        assert 'name = "Authored # name"  #' in binding.read_text()
+        formatted = work / "binding.chirm"
+        run("format", binding, formatted)
+        assert formatted.read_bytes() == binding.read_bytes()
+        binary = work / "binding.chirb"
+        run("produce", binding, binary, "--project-root", dest)
+        run("consume", binary, formatted)
+        assert 'name = "Authored # name"  #' in formatted.read_text()
+
     path = "$/Animations/Cooked/Idle.ani"
     known = zlib.crc32(path.lower().encode()) ^ 0xffffffff
     names = work / "names.json"
@@ -85,6 +107,13 @@ def test(tool, work):
     animation_set = next(project.glob("components/ANCS/AnimationSet/*.chirm")).read_text()
     assert '"' + path + '.chirm"' in animation_set
     assert '"' + path + '"' not in animation_set and '"ANIM"' not in animation_set
+    assert any('("animation", "' + path + '.chirm"),  # ' in line
+               for line in animation_set.splitlines())
+    assert "# animation:" not in animation_set
+    assert '("animations", (  # ' in animation_set
+    formatted = work / "formatted.chirm"
+    run("format", next(project.glob("components/ANCS/AnimationSet/*.chirm")), formatted)
+    assert formatted.read_text() == animation_set
     for endian in ("little", "big"):
         for doc, ext, expected in [(source, "ANCS", ancs), (shared[0], "DGRP", deps)]:
             binary = work / f"{ext}-{endian}.chirb"

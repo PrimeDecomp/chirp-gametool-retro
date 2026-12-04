@@ -2,29 +2,6 @@
 #include <athena/MemoryReader.hpp>
 
 namespace retro {
-// Prime CMDL material sets begin with the resource IDs used by that set.
-std::vector< SObjectTag > PrimeModelTextures(std::span< const u8 > bytes) {
-  auto word = [&](size_t offset) {
-    Require(offset <= bytes.size() && bytes.size() - offset >= 4, "truncated CMDL");
-    athena::io::MemoryReader in(bytes.data() + offset, 4);
-    return in.readUint32Big();
-  };
-  Require(word(0) == 0xdeadbabe && word(4) == 2, "unsupported Prime CMDL revision");
-  u32 sections = word(36), sets = word(40);
-  Require(sections <= (bytes.size() - 44) / 4 && sets <= sections, "invalid CMDL section table");
-  size_t offset = (44 + size_t(sections) * 4 + 31) & ~size_t(31);
-  std::vector< SObjectTag > result;
-  for (u32 i = 0; i < sets; ++i) {
-    u32 size = word(44 + size_t(i) * 4), count = word(offset);
-    Require(size >= 4 && size <= bytes.size() - offset && count <= (size - 4) / 4,
-            "invalid CMDL texture table");
-    for (u32 j = 0; j < count; ++j)
-      result.push_back({"TXTR", word(offset + 4 + size_t(j) * 4)});
-    offset += size;
-  }
-  return result;
-}
-
 std::optional< Document > ReadPrimeTexture(std::span< const u8 > bytes, const fs::path& root,
                                            const SChildReference& ref) {
   Require(bytes.size() >= 12, "truncated Prime texture");

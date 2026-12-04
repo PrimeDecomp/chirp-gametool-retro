@@ -52,8 +52,9 @@ endforeach()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
   "${SOURCE}/Material.chirb" "${WORK}/material-little.chirb" COMMAND_ERROR_IS_FATAL ANY)
 
+# Insert eight generators at the array opener, keeping the fixture's real ninth entry.
 string(REPEAT "(1, 4, 30), " 8 extraGenerators)
-string(REPLACE "((1, 4, 30))" "(${extraGenerators}(1, 4, 30))" invalid "${material}")
+string(REPLACE "(  # Texture coordinate generators." "(${extraGenerators}" invalid "${material}")
 file(WRITE "${WORK}/invalid.chirm" "${invalid}")
 file(WRITE "${WORK}/preserved.chirb" "existing output")
 execute_process(COMMAND "${TOOL}" produce "${WORK}/invalid.chirm" "${WORK}/preserved.chirb"

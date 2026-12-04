@@ -296,6 +296,7 @@ int main(int argc, char** argv) {
       if (argc < 4)
         throw std::invalid_argument(
             "usage: retro-chirp uncook-paks OUTPUT_PROJECT INPUT.pak... [--name-map JSON]");
+      fs::path materialCatalog;
       std::vector< fs::path > paks;
       std::optional< retro::CResourceNames > names;
       if (single)
@@ -305,11 +306,24 @@ int main(int argc, char** argv) {
           if (names || ++i == argc)
             throw std::invalid_argument("expected one name map");
           names.emplace(argv[i]);
+        } else if (std::string_view(argv[i]) == "--material-names") {
+          if (!materialCatalog.empty() || ++i == argc)
+            throw std::invalid_argument("expected one material name catalog");
+          materialCatalog = argv[i];
         } else
           paks.emplace_back(argv[i]);
       }
+      if (materialCatalog.empty()) {
+        std::error_code ec;
+        auto exe = fs::read_symlink("/proc/self/exe", ec);
+        if (ec)
+          exe = fs::absolute(argv[0]);
+        materialCatalog = exe.parent_path() / "data" / "prime1-material-names.json";
+        if (!fs::exists(materialCatalog))
+          materialCatalog = exe.parent_path().parent_path() / "data" / "prime1-material-names.json";
+      }
       retro::ExportPrimePaks(std::move(paks), fs::absolute(argv[2]), names ? &*names : nullptr,
-                             rootAsset);
+                             rootAsset, materialCatalog);
       return 0;
     }
     const SOptions options = ParseArguments(argc, argv);

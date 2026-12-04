@@ -10,7 +10,7 @@ if(NOT TARGET chirp::text)
     include(FetchContent)
     FetchContent_Declare(chirp_source
       GIT_REPOSITORY https://github.com/AxioDL/CHIRP.git
-      GIT_TAG 8764fc2d33d1ad54ede45b640e58deca315e615b
+      GIT_TAG a8e2575e3c086018424bf5c3299e8f96dd8bcaa8
       GIT_CONFIG "submodule.extern/athena.url=https://github.com/libAthena/athena.git"
       GIT_SUBMODULES_RECURSE TRUE)
     FetchContent_MakeAvailable(chirp_source)
@@ -58,6 +58,7 @@ endif()
 
 add_library(chirp_retro STATIC
   src/PrimeProject.cpp
+  src/PrimeMaterials.cpp
   src/PrimeGraphics.cpp
   src/PrimeAssets.cpp
   src/PrimePakCook.cpp
@@ -87,6 +88,7 @@ target_link_libraries(chirp_retro PUBLIC chirp::text PRIVATE nlohmann_json::nloh
   lzokay::lzokay ZLIB::ZLIB nod::nod)
 target_compile_features(chirp_retro PUBLIC cxx_std_23)
 
+configure_file(data/prime1-material-names.json data/prime1-material-names.json COPYONLY)
 add_executable(retro-chirp src/Main.cpp)
 target_link_libraries(retro-chirp PRIVATE chirp::retro)
 
