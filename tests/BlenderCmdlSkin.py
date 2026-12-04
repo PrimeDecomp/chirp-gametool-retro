@@ -62,7 +62,14 @@ def check(project, pak, tool, output):
     mesh = bpy.context.active_object.data
     clean = output / 'clean.chirm'
     assert bpy.ops.export_scene.chirm(filepath=str(clean)) == {'FINISHED'}
-    assert cook(clean, 'clean.CMDL') == expected_model
+    game_clean = cook(clean, 'clean.CMDL')
+    assert game_clean == cook(model_file, 'source.CMDL')
+    assert 'nativeModel' not in model_file.read_text()
+    assert not list(project.rglob('*.layout.chirm'))
+    orig, _, orig_mats = model(expected_model)
+    regen, _, regen_mats = model(game_clean)
+    assert orig[:4] == regen[:4]
+    assert list(read_triangles(orig, orig_mats)) == list(read_triangles(regen, regen_mats))
     assert cook(skin_file, 'clean.CSKR') == expected_skin
 
     face = mesh.polygons[0]

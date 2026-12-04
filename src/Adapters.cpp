@@ -1,6 +1,7 @@
 #include "DocumentFields.hpp"
 #include "MaterialSet.hpp"
 #include "PrimeArmature.hpp"
+#include "PrimeModelFlags.hpp"
 #include "PrimeProject.hpp"
 #include "RetroTexture.hpp"
 #include "Sections.hpp"
@@ -10,7 +11,6 @@
 
 #include <array>
 #include <athena/MemoryWriter.hpp>
-#include <charconv>
 #include <format>
 #include <fstream>
 #include <set>
@@ -66,22 +66,6 @@ void ValidateDocument(const Document& document) {
   ThrowOnErrors(errors);
 }
 
-void ValidateIntegerTokens(const std::vector< chirp::text::ChirpTextToken >& tokens) {
-  for (const auto& token : tokens) {
-    if (token.mKind != chirp::text::ChirpTextTokenKind::Integer) {
-      continue;
-    }
-    std::string_view number = token.mText;
-    if (number.starts_with('+')) {
-      number.remove_prefix(1);
-    }
-    s64 value;
-    auto result = std::from_chars(number.data(), number.data() + number.size(), value);
-    Require(result.ec == std::errc{} && result.ptr == number.data() + number.size(),
-            "invalid CHIRM integer");
-  }
-}
-
 Document ParseSource(const fs::path& sourcePath, bool preserveComments = false) {
   std::ifstream in(sourcePath, std::ios::binary);
   Require(bool(in), "cannot open CHIRM");
@@ -90,7 +74,6 @@ Document ParseSource(const fs::path& sourcePath, bool preserveComments = false) 
   chirp::text::ChirpTextLexer lexer(std::move(input), sourcePath.string());
   auto tokens = lexer.tokenize(errors);
   ThrowOnErrors(errors);
-  ValidateIntegerTokens(tokens);
 
   // The syntax reader skips comments inside namespace blocks. Keep user notes
   // when formatting, including notes on extension fields unknown to this tool.
@@ -99,7 +82,7 @@ Document ParseSource(const fs::path& sourcePath, bool preserveComments = false) 
     for (const auto& token : tokens)
       if (token.mKind == chirp::text::ChirpTextTokenKind::Hash)
         notes.push_back({token.mText, token.mSpan});
-  chirp::text::ChirpTextParser parser(std::move(tokens));
+  chirp::text::ChirpTextParser parser(std::move(tokens), FindPrimeModelFlag);
   auto document = parser.Parse(errors);
   ThrowOnErrors(errors);
   if (preserveComments)

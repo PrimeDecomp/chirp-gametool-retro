@@ -1,4 +1,5 @@
 #include "DocumentFields.hpp"
+#include "PrimeModelFlags.hpp"
 #include "Sections.hpp"
 #include <set>
 #include <sstream>
@@ -91,9 +92,12 @@ std::string FormatValue(const Value& value, unsigned depth, bool named) {
   if (named) {
     if (auto key = PairKey(value); !key.empty()) {
       const auto& field = AsTuple(value);
-      const auto contents = key == "tevStages"      ? FormatLayout(field[1], depth, "nativeTEV[]")
-                            : key == "uvAnimations" ? FormatLayout(field[1], depth, "nativeUV[]")
-                                                    : FormatValue(field[1], depth, named);
+      const auto contents =
+          key == "stageOptions"      ? FormatLayout(field[1], depth, "primeStageOptions[]")
+          : key == "textureAssetIDs" ? FormatLayout(field[1], depth, "primeTextureOverride[]")
+          : key == "tevStages"       ? FormatLayout(field[1], depth, "nativeTEV[]")
+          : key == "uvAnimations"    ? FormatLayout(field[1], depth, "nativeUV[]")
+                                     : FormatValue(field[1], depth, named);
       return "(" + QuoteString(key) + ", " + contents + ")";
     }
   }
@@ -128,6 +132,14 @@ struct FieldLayout {
 };
 
 const std::map< std::string_view, std::vector< FieldLayout > > kLayouts = {
+    {"primeStageOptions",
+     {{"Upper RGB input bits."},
+      {"Upper alpha input bits."},
+      {"Upper RGB operation bits."},
+      {"Upper alpha operation bits."},
+      {"Reserved stage byte."},
+      {"Reserved texture-order field."}}},
+    {"primeTextureOverride", {{"Texture slot."}, {"Original TXTR ID."}}},
     {"nativeTEV",
      {{"Packed GX color inputs."},
       {"Packed GX alpha inputs."},
@@ -311,9 +323,12 @@ void WriteNamespace(std::ostream& out, const Document::UserData& userData, unsig
       layout = "VATentry[]";
     if (field.mName == "uvSlots")
       layout = "UVslot[]";
-    out << indent << "  "
-        << Annotate(field.mName + " = " + FormatLayout(field.mValue, depth + 1, layout), note)
-        << '\n';
+    const bool modelFlags = userData.mNamespaceName == "retro" && field.mName == "modelFlags";
+    auto value = modelFlags ? FormatPrimeModelFlags(field.mValue, false)
+                 : userData.mNamespaceName == "retro" && field.mName == "primeOptions"
+                     ? FormatValue(field.mValue, depth + 1, true)
+                     : FormatLayout(field.mValue, depth + 1, layout);
+    out << indent << "  " << Annotate(field.mName + " = " + value, note) << '\n';
   }
   for (auto& child : userData.mChildren) {
     WriteNamespace(out, child, depth + 1);
@@ -365,6 +380,8 @@ void WriteDocument(std::ostream& out, const Document& document) {
           layout = "descriptor[]";
         auto value = layout.empty() ? FormatValue(row.mFields[i], 1, named)
                                     : FormatLayout(row.mFields[i], 1, layout);
+        if (document.mTypeName == "retro_cmdl" && section.mName == "model_header" && i == 0)
+          value = FormatPrimeModelFlags(row.mFields[i], true);
         out << "  " << Annotate(std::move(value), note, i + 1 < row.mFields.size()) << "\n";
       }
       out << "}%\n";

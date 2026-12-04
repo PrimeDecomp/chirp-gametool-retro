@@ -170,12 +170,10 @@ the CMPR texture documents, run the example extractor with the same PAK and veri
 python3 examples/samus_project.py Metroid2.pak mp_resource_names_confirmed.json Samus --tool ./retro-chirp
 ```
 
-The project keeps the Blender-facing `.cmdl.chirm` at the model's canonical path. Its
-`@retro nativeModel` points to the adjacent `.cmdl.layout.chirm`, which describes the native
-vertex tables, material records and GX primitive runs. Cook either document to a Prime 1 CMDL.
-Unchanged draws retain their original strips and fans. A vertex or per-corner UV edit can be
-cooked back into a Samus model with the same surface and draw grouping. Skin weights are
-authored by bone name in the separate CSKR document. The CINF at the character’s canonical
+The canonical `.cmdl.chirm` contains the mesh, vertex attributes and model flags.
+Cooking this document resolves the referenced material sets and builds the native vertex
+tables and GX draw lists. The separate CSKR document assigns skin weights by bone name.
+The CINF at the character’s canonical
 path is a standard CHIRP armature. Its ordered `bodyPartsToKeep` list identifies the native
 body parts. Segment gaps retain their joint slots when used by skins. Standalone native
 cooking writes the logical resource length, and the PAK writer handles storage alignment.

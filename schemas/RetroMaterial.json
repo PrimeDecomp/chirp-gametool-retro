@@ -2,8 +2,36 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "RetroMaterial",
   "type": "object",
+  "$defs": { "u32": { "type": "integer", "minimum": 0, "maximum": 4294967295 } },
   "properties": {
     "name": { "type": "string", "minLength": 1 },
+    "primeOptions": {
+      "type": "array",
+      "description": "Named Prime material settings used when rebuilding a CMDL.",
+      "items": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "oneOf": [
+          { "prefixItems": [{ "enum": ["materialFlags", "sortGroup", "indirectTextureSlot"] }, { "$ref": "#/$defs/u32" }] },
+          { "prefixItems": [{ "const": "textureSlotMask" }, { "type": "integer", "minimum": 0, "maximum": 255 }] },
+          { "prefixItems": [{ "const": "konstColorCount" }, { "type": "integer", "minimum": 0, "maximum": 4 }] },
+          { "prefixItems": [{ "const": "textureAssetIDs" }, { "type": "array", "maxItems": 8, "items": {
+            "type": "array", "minItems": 2, "maxItems": 2,
+            "prefixItems": [{ "type": "integer", "minimum": 0, "maximum": 7 }, { "$ref": "#/$defs/u32" }]
+          } }] },
+          { "prefixItems": [{ "enum": ["channelOptions", "texGenOptions"] }, {
+            "type": "array", "items": { "$ref": "#/$defs/u32" }
+          }] },
+          { "prefixItems": [{ "const": "unusedKonstColors" }, { "type": "array", "maxItems": 4, "items": {
+            "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "integer", "minimum": 0, "maximum": 255 }
+          } }] },
+          { "prefixItems": [{ "const": "stageOptions" }, { "type": "array", "maxItems": 16, "items": {
+            "type": "array", "minItems": 6, "maxItems": 6, "items": { "$ref": "#/$defs/u32" }
+          } }] }
+        ]
+      }
+    },
     "TEV": {
       "$ref": "RetroTypes.json#/$defs/chirmPath"
     },

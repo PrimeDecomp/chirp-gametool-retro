@@ -1,0 +1,85 @@
+"""Compile edited standard CHIRP triangles and linked GX programs without a native layout."""
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from analyze_materials import read_materials
+
+
+def split_cmdl(data):
+    flags = struct.unpack_from(">I", data, 8)[0]
+    count, variants = struct.unpack_from(">II", data, 36)
+    cursor = (44 + 4 * count + 31) & ~31
+    sections = []
+    for length in struct.unpack_from(f">{count}I", data, 44):
+        sections.append(data[cursor:cursor + length])
+        cursor += length
+    assert cursor == len(data)
+    return flags, variants, sections
+
+
+def test(tool, root):
+    shutil.copytree(Path(__file__).resolve().parents[1] / "examples/material-sets", root)
+    # Removing bundled game outputs makes accidental dependence on the originals visible.
+    shutil.rmtree(root / "native")
+    model = root / "Panel.chirm"
+
+    def cook(label, source=model):
+        out = root / f"{label}.CMDL"
+        subprocess.run([tool, "cook", source, out, "--project-root", root], check=True)
+        return split_cmdl(out.read_bytes())
+
+    def edit(path, before, after):
+        text = path.read_text()
+        assert before in text
+        path.write_text(text.replace(before, after, 1))
+
+    flags, sets, orig = cook("original")
+    assert flags == 0 and sets == 2
+    _, materials = read_materials(orig[0])
+    assert materials[0]["animations"][0] == (2, (0.0, 0.0, 0.25, -0.5))
+    assert [s[64] for s in orig[sets+5:]] == [0x90, 0x90]
+
+    # Pass through canonical CHIRB. The two variants and their links survive.
+    for endian in ("big", "little"):
+        binary = root / f"panel-{endian}.chirb"
+        decoded = binary.with_suffix(".chirm")
+        subprocess.run([tool, "produce", model, binary, "--project-root", root, "--endian", endian], check=True)
+        subprocess.run([tool, "consume", binary, decoded, "--project-root", root, "--endian", endian], check=True)
+        assert cook("through-" + endian, decoded) == (flags, sets, orig)
+
+    # The file refers to an old optional layout that does not exist, exercising existing exports.
+    edit(model, "materialSets =", 'nativeModel = "$/missing.layout.chirm"\n    materialSets =')
+    assert cook("legacy") == (flags, sets, orig)
+    edit(model, 'nativeModel = "$/missing.layout.chirm"', "modelFlags = CMDL.FixedPointNormals")
+    edit(model, "((0, 0, 0), (1, 0, 0)", "((0.5, 0, 0), (1, 0, 0)")
+    edit(root / "materials/Slate.chirm", "0.25, -0.5", "0.375, -0.5")
+    edit(root / "materials/SampleTexture.chirm", '"TexColor"', '"Color_One"')
+    flags, sets, changed = cook("edited")
+    assert flags == 2 and struct.unpack_from(">fff", changed[sets]) == (0.5, 0, 0)
+    assert struct.unpack_from(">hhh", changed[sets+1]) == (0, 0, 16384)
+    assert [s[64] for s in changed[sets+5:]] == [0x91, 0x91]
+    _, materials = read_materials(changed[0])
+    assert materials[0]["animations"][0] == (2, (0.0, 0.0, 0.375, -0.5))
+    assert materials[0]["stages"][0][0] >> 15 & 31 == 12  # GX_CC_ONE
+    assert changed[0] != orig[0] and changed[1] != orig[1]
+
+    # Format 2 reads S16.14 normals and U16.15 UV0. An unsigned value above 32767
+    # distinguishes the packed coordinate from the legacy signed interpretation.
+    edit(model, "modelFlags = CMDL.FixedPointNormals", "modelFlags = CMDL.FixedPointNormals | CMDL.PackedUVs")
+    edit(model, "((0, 0), (1, 0), (1, 1), (0, 1))", "((1.5, 0), (1, 0), (1, 1), (0, 1))")
+    for name in ("Slate", "Chalk", "ChalkSingleUV"):
+        edit(root / f"materials/{name}.chirm", '"TexCoord0", "Index16", "TexCoordSt", "Float", 0',
+             '"TexCoord0", "Index16", "TexCoordSt", "Uint16", 15')
+    flags, sets, packed = cook("packed")
+    assert flags == 6 and struct.unpack_from(">HH", packed[sets+4]) == (49152, 0)
+    assert [s[64] for s in packed[sets+6:]] == [0x92, 0x92]
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as directory:
+        test(sys.argv[1], Path(directory) / "project")

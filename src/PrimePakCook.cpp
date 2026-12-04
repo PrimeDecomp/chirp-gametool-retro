@@ -73,7 +73,7 @@ class CPakCook {
     } else {
       auto child = ReadProjectDocument(path, m_root);
       if (tag.type == "CMDL" && child.mTypeName == "chirp_model")
-        child = ApplyPrimeModelEdits(child, m_root);
+        child = CompilePrimeModel(child, m_root);
       if (tag.type == "CINF" && child.mTypeName == "chirp_armature")
         child = PrimeSkeleton(child);
       if (tag.type == "CSKR")

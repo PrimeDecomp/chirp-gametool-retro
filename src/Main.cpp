@@ -201,7 +201,7 @@ void ConvertFile(const SOptions& options) {
       std::ranges::transform(type, type.begin(),
                              [](unsigned char c) { return char(std::tolower(c)); });
       if (type == "retro_cmdl" && doc.mTypeName == "chirp_model")
-        doc = retro::ApplyPrimeModelEdits(doc, options.projectRoot);
+        doc = retro::CompilePrimeModel(doc, options.projectRoot);
       if (type == "retro_cinf" && doc.mTypeName == "chirp_armature")
         doc = retro::PrimeSkeleton(doc);
       if (type == "retro_cskr")

@@ -88,6 +88,15 @@ public:
         Require(std::isfinite(f), "nonfinite CMDL float");
         word(4, std::bit_cast< u32 >(f));
       }
+    } else if (type == 'u') {
+      if (read())
+        v = MakeValue(word(2));
+      else {
+        auto n = AsInteger(v);
+        Require(n >= INT16_MIN && n <= UINT16_MAX, "CMDL packed UV out of range");
+        // Early CHIRMs displayed signed integers for the same unsigned GX words.
+        word(2, static_cast< u16 >(n));
+      }
     } else if (type == 's') {
       if (read())
         v = MakeValue(std::bit_cast< s16 >(u16(word(2))));
@@ -382,8 +391,8 @@ void Surface(Fields& io, Tuple& f, const Tuple& materials, Sizes& required) {
 }
 void VertexArray(Fields& io, Value& v, unsigned index, u32 flags, size_t needed) {
   unsigned components = index < 2 ? 3 : index == 2 ? 4 : 2;
-  char type = (index == 1 && (flags & 2)) || index == 4 ? 's' : index == 2 ? 'b' : 'f';
-  unsigned width = type == 'f' ? 4 : type == 's' ? 2 : 1;
+  char type = index == 4 ? 'u' : (index == 1 && (flags & 2)) ? 's' : index == 2 ? 'b' : 'f';
+  unsigned width = type == 'f' ? 4 : type == 'b' ? 1 : 2;
   if (io.read()) {
     auto b = io.take(io.left());
     auto stride = components * width;

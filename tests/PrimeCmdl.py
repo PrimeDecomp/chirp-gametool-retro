@@ -72,6 +72,14 @@ def check(tool, root):
             run("cook", decoded, cooked, "--project-root", project)
             assert cooked.read_bytes() == native
         if kind == "CMDL":
+            mask = "CMDL.Skinned | CMDL.FixedPointNormals | CMDL.PackedUVs"
+            assert mask in text
+            for expression, flags in [(mask + " | (1 << 31)", 0x80000007), ("7", 7),
+                                      ("(0b111 & ~CMDL.Skinned)", 6)]:
+                source.write_text(text.replace(mask, expression, 1))
+                cooked = root / f"flags-{flags}.CMDL"
+                run("cook", source, cooked, "--project-root", project)
+                assert cooked.read_bytes() == native[:8] + word(flags) + native[12:]
             before, positions = text.split("%positions%", 1)
             assert "(2.0, 0.0, 0.0)" in positions
             edited = before + "%positions%" + positions.replace("(2.0, 0.0, 0.0)", "(1.5, 0.0, 0.0)", 1)

@@ -140,7 +140,9 @@ def generate_models():
     for character, document, skin_path, skeleton in re.findall(model_re, charset):
         cooked_path = document.removesuffix('.chirm')
         joints, inverse_bind, weights = rig_sections(skeleton, skin_path)
-        sections, tex, materials = model(native('CMDL', crc(cooked_path)))
+        payload = native('CMDL', crc(cooked_path))
+        sections, tex, materials = model(payload)
+        flags, = struct.unpack_from('>I', payload, 8)
         n = len(weights)
         assert len(sections[1]) == n * 12 + 31 & ~31
         position = list(struct.iter_unpack('>fff', sections[1][:12 * n]))
@@ -195,9 +197,7 @@ def generate_models():
         sets = folder + '/Default.chirm'
         if not project_path(sets).is_file():
             raise FileNotFoundError(sets)
-        layout_path = cooked_path + '.layout.chirm'
-        project_path(document).rename(project_path(layout_path))
-        value = userdata('chirp_model', materialSets=[quote(sets)], nativeModel=quote(layout_path)) + section('vertex_attributes', rows) + section('meshes', meshes) + joints + '%skin%\ncount 1\n%{\n' + format_value(weights) + ',\n' + inverse_bind + '\n}%\n'
+        value = userdata('chirp_model', materialSets=[quote(sets)], modelFlags=flags) + section('vertex_attributes', rows) + section('meshes', meshes) + joints + '%skin%\ncount 1\n%{\n' + format_value(weights) + ',\n' + inverse_bind + '\n}%\n'
         save(document, value)
         models[character] = [document, n, len(meshes), triangle_count, len(materials), len(tex)]
         print(character, models[character], flush=True)

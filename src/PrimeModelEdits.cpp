@@ -1,248 +1,393 @@
-#include "PrimeProject.hpp"
+#include "PrimeModelMaterials.hpp"
+
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <map>
+#include <numeric>
 
 namespace retro {
 namespace {
 using Attr = gx::VtxAttribute;
 using Mode = gx::VtxAttributeType;
-
-const Section& Need(const Document& doc, const std::string& name) {
-  auto* section = doc.FindSection(name);
-  Require(section, "missing model section " + name);
-  return *section;
+using Vector = std::array< float, 3 >;
+const Section& Need(const Document& doc, std::string_view name) {
+  auto* sec = doc.FindSection(std::string(name));
+  Require(sec, "missing model section " + std::string(name));
+  return *sec;
 }
-Tuple& Array(Document& doc, const std::string& name) {
-  auto* section = doc.FindSection(name);
-  Require(section && section->mRows.size() == 1, "missing native vertex table " + name);
-  return std::get< Tuple >(section->mRows.front().mFields.at(0).mData);
-}
-
-const Value& Field(const Value& value, std::string_view name) {
-  for (const auto& member : AsTuple(value)) {
-    const auto& pair = AsTuple(member);
-    if (AsString(pair.at(0)) == name)
-      return pair.at(1);
-  }
-  throw std::runtime_error("missing field " + std::string(name));
-}
-std::string LayoutPath(const Document& model) {
-  const std::string* path = nullptr;
-  auto inspect = [&](const std::string& key, const Value& value) {
-    Require(key != "surfaceRanges",
-            "cooking per-draw material overrides requires separate CMDL surfaces");
-    if (key == "nativeModel") {
-      Require(!path, "duplicate nativeModel reference");
-      path = &AsString(value);
-    }
+using Properties = std::map< std::string, const Value* >;
+Properties Metadata(const Document& doc) {
+  Properties fields;
+  auto field = [&](const std::string& key, const Value& value) {
+    Require(fields.emplace(key, &value).second, "duplicate Retro model property");
   };
-  for (const auto& block : model.mUserData)
+  for (auto& block : doc.mUserData)
     if (block.mNamespaceName == "retro")
-      for (const auto& field : block.mFields)
-        inspect(field.mName, field.mValue);
-  if (auto* data = model.FindSection("userdata"))
-    for (const auto& row : data->mRows)
+      for (auto& item : block.mFields)
+        field(item.mName, item.mValue);
+  if (auto* section = doc.FindSection("userdata"))
+    for (auto& row : section->mRows)
       if (AsString(row.mFields.at(0)) == "retro")
-        for (const auto& field : AsTuple(row.mFields.at(1))) {
-          const auto& pair = AsTuple(field);
-          inspect(AsString(pair.at(0)), pair.at(1));
+        for (auto& entry : AsTuple(row.mFields.at(1))) {
+          auto& p = AsTuple(entry);
+          field(AsString(p.at(0)), p.at(1));
         }
-  Require(path, "cooking a chirp_model requires its @retro nativeModel layout reference");
-  return *path;
+  return fields;
 }
-
-using UV = std::pair< float, float >;
-UV Coordinates(const Value& value) {
-  const auto& v = AsTuple(value);
-  Require(v.size() == 2, "expected UV pair");
-  UV uv{AsFloat(v[0]), AsFloat(v[1])};
-  Require(std::isfinite(uv.first) && std::isfinite(uv.second), "non-finite UV");
-  return uv;
+size_t Index(std::string_view s) {
+  size_t n = 0;
+  auto [end, err] = std::from_chars(s.data(), s.data() + s.size(), n);
+  Require(err == std::errc{} && end == s.data() + s.size(),
+          "expected decimal material slot or row index");
+  return n;
 }
-
-// A GX draw indexes one UV table. CHIRP gives each UV channel its own table,
-// so a seam edited on just one channel needs its own native index.
-class UvIndices {
-  Tuple& m_table;
-  std::map< UV, size_t > m_indices;
-
-public:
-  explicit UvIndices(Tuple& table) : m_table(table) {
-    for (size_t i = 0; i < table.size(); ++i)
-      m_indices.try_emplace(Coordinates(table[i]), i);
+Tuple Paths(const Value& v) {
+  const auto& input = AsTuple(v);
+  if (input.empty() || std::holds_alternative< std::string >(input.front().mData))
+    return input;
+  Tuple paths(input.size());
+  for (auto& item : input) {
+    auto& pair = AsTuple(item);
+    auto i = Index(AsString(pair.at(0)));
+    Require(i < paths.size() && std::holds_alternative< std::nullptr_t >(paths[i].mData),
+            "invalid material set index");
+    paths[i] = pair.at(1);
   }
-  size_t Map(size_t source, const Tuple& channel) {
-    auto uv = Coordinates(channel.at(source));
-    if (source < m_table.size() && Coordinates(m_table[source]) == uv)
-      return source;
-    auto [it, fresh] = m_indices.try_emplace(uv, m_table.size());
-    if (fresh)
-      m_table.push_back(MakeTuple(uv.first, uv.second));
-    return it->second;
+  return paths;
+}
+Vector V3(const Value& value) {
+  auto& t = AsTuple(value);
+  Require(t.size() == 2 || t.size() == 3, "expected XYZ vector");
+  return {AsFloat(t[0]), AsFloat(t[1]), t.size() == 3 ? AsFloat(t[2]) : 0.f};
+}
+Value XYZ(Vector p) { return MakeTuple(p[0], p[1], p[2]); }
+struct Bounds {
+  Vector low{}, high{};
+  bool valid = false;
+  void Add(Vector p) {
+    for (size_t i = 0; i < 3; ++i) {
+      Require(std::isfinite(p[i]), "nonfinite position");
+      low[i] = valid ? std::min(low[i], p[i]) : p[i];
+      high[i] = valid ? std::max(high[i], p[i]) : p[i];
+    }
+    valid = true;
+  }
+  Vector Center() const {
+    Vector c;
+    for (size_t i = 0; i < 3; ++i)
+      c[i] = std::midpoint(low[i], high[i]);
+    return c;
   }
 };
-
-using Corners = std::vector< std::vector< s64 > >;
-Corners Triangles(const Tuple& draw) {
-  auto opcode = AsInteger(draw.at(0)) & 0xf8;
-  const auto& table = AsTuple(draw.at(1));
-  Corners src, triangles;
-  for (auto& v : table) {
-    auto& c = src.emplace_back();
-    for (auto& index : AsTuple(v))
-      c.push_back(AsInteger(index));
-  }
-  auto append = [&](size_t a, size_t b, size_t c) {
-    if (src[a].at(0) != src[b].at(0) && src[b][0] != src[c].at(0) && src[c][0] != src[a][0])
-      for (size_t i : {a, b, c})
-        triangles.push_back(src[i]);
-  };
-  if (opcode == 0x90) {
-    Require(src.size() % 3 == 0, "incomplete native triangles");
-    for (size_t i = 2; i < src.size(); i += 3)
-      append(i - 2, i - 1, i);
-  } else if (opcode == 0x98 || opcode == 0xa0) {
-    for (size_t i = 2; i < src.size(); ++i)
-      if (opcode == 0xa0)
-        append(0, i - 1, i);
-      else
-        append(i - (i % 2 ? 1 : 2), i - (i % 2 ? 2 : 1), i);
-  } else
-    throw std::runtime_error("unsupported authoring-view primitive");
-  return triangles;
+struct Attribute {
+  const Tuple* values;
+};
+using Attributes = std::map< Attr, Attribute >;
+int Fixed(float v, unsigned fraction, int low, int high) {
+  Require(std::isfinite(v), "nonfinite fixed-point vertex component");
+  auto scaled = std::round(std::ldexp(double(v), fraction));
+  Require(scaled >= low && scaled <= high,
+          "vertex component exceeds the native GX fixed-point range");
+  return int(scaled);
 }
+using Key = std::array< float, 4 >;
+// Color0 and Color1 address one native array. The eight UV channels likewise
+// share a float table, except for packed lightmap TexCoord0 on selected materials.
+class SharedArray {
+  std::map< Key, size_t > indices;
+  unsigned width;
+  bool integer;
+  Key key(const Value& src) const {
+    auto& components = AsTuple(src);
+    Require(components.size() <= width && components.size() + 1 >= width,
+            "invalid color or UV width");
+    Key k{};
+    if (width == 4)
+      k[3] = 255;
+    for (size_t i = 0; i < components.size(); ++i) {
+      float n = AsFloat(components[i]);
+      Require(std::isfinite(n), "nonfinite color or UV");
+      if (width == 4)
+        Require(n >= 0 && n <= 255 && std::trunc(n) == n, "invalid RGBA8 component");
+      k[i] = width == 2 && integer ? float(Fixed(n, 15, 0, 65535)) : n;
+    }
+    return k;
+  }
+  size_t append(const Key& k) {
+    Tuple row;
+    for (size_t i = 0; i < width; ++i)
+      row.push_back(integer ? MakeValue(s32(k[i])) : MakeValue(k[i]));
+    size_t index = values.size();
+    values.push_back(MakeValue(std::move(row)));
+    indices.try_emplace(k, index);
+    return index;
+  }
 
-void ApplySurface(Tuple& surface, const Tuple& mesh, const Tuple& materials,
-                  const std::map< Attr, const Tuple* >& arrays, UvIndices& uvs) {
-  const auto& slot = AsString(mesh.at(1));
-  size_t consumed = 0;
-  auto material = std::stoul(slot, &consumed);
-  Require(consumed == slot.size() && material < materials.size(), "invalid native material slot");
-  auto flags = AsInteger(Field(materials.at(material), "vertexAttributeFlags"));
-  Require(flags == AsInteger(Field(materials.at(AsInteger(surface.at(1))), "vertexAttributeFlags")),
-          "material reassignment changes the native vertex descriptor");
-  Require((flags & 0xff000000) == 0, "matrix-index descriptors require the native CMDL layout");
-  const auto& descriptor = AsTuple(mesh.at(4));
-  std::vector< Attr > attrs;
-  std::vector< s64 > limits;
-  for (unsigned i = 0; i < 12; ++i) {
-    auto mode = Mode((flags >> (2 * i)) & 3);
-    if (mode == Mode::None)
-      continue;
-    auto attr = Attr(unsigned(Attr::Position) + i);
-    const auto& d = AsTuple(descriptor.at(attrs.size()));
-    Require(AsEnum< Attr >(d.at(0), "VtxAttribute") == attr && arrays.contains(attr),
-            "CHIRM descriptor differs from the native material");
-    attrs.push_back(attr);
-    limits.push_back(mode == Mode::Index16 ? 65535 : 255);
+public:
+  Tuple values;
+  SharedArray(unsigned w, bool ints) : width(w), integer(ints) {}
+  void seed(const Tuple& source) {
+    for (auto& v : source)
+      append(key(v));
   }
-  Require(!attrs.empty() && attrs[0] == Attr::Position && attrs.size() == descriptor.size(),
-          "unsupported authoring-view vertex descriptor");
-  surface.at(1) = MakeValue(material);
-  const auto& authored = AsTuple(mesh.at(5));
-  size_t index = 0;
-  for (auto& native : std::get< Tuple >(surface.at(7).mData)) {
-    auto& draw = std::get< Tuple >(native.mData);
-    auto original = Triangles(draw);
-    if (original.empty())
-      continue;
-    Require(index < authored.size(), "native draw removed in authoring view");
-    const auto& input = AsTuple(authored[index++]);
-    Require(input.size() % 3 == 0 && input.size() <= UINT16_MAX, "invalid triangle batch");
-    Corners updated;
-    for (const auto& vertex : input) {
-      const auto& source = AsTuple(vertex);
-      Require(source.size() == attrs.size(), "invalid vertex index count");
-      auto& result = updated.emplace_back();
-      for (size_t k = 0; k < attrs.size(); ++k) {
-        auto n = AsInteger(source[k]);
-        const auto& array = *arrays.at(attrs[k]);
-        Require(n >= 0 && size_t(n) < array.size(), "vertex index outside attribute table");
-        if (attrs[k] >= Attr::TexCoord0)
-          n = uvs.Map(n, array);
-        Require(n <= limits[k], "attribute index exceeds the native material index width");
-        result.push_back(n);
+  size_t map(size_t original, const Value& value) {
+    auto k = key(value);
+    if (original < values.size()) {
+      const auto& current = AsTuple(values[original]);
+      bool same = true;
+      for (size_t i = 0; i < width; ++i)
+        same &= AsFloat(current[i]) == k[i];
+      if (same)
+        return original;
+    }
+    auto found = indices.find(k);
+    return found == indices.end() ? append(k) : found->second;
+  }
+};
+using DrawKey = std::pair< size_t, size_t >;
+std::map< DrawKey, size_t > MaterialOverrides(const Properties& fields, const Section& meshes) {
+  std::map< DrawKey, size_t > result;
+  auto it = fields.find("surfaceRanges");
+  if (it == fields.end())
+    return result;
+  for (auto& entry : AsTuple(*it->second)) {
+    auto& p = AsTuple(entry);
+    std::map< std::string, size_t > range;
+    for (auto& member : AsTuple(p.at(1))) {
+      auto& f = AsTuple(member);
+      auto& k = AsString(f.at(0));
+      if (k == "mesh" || k == "firstPrimitive" || k == "primitiveCount" || k == "materialIndex") {
+        auto n = AsInteger(f.at(1));
+        Require(n >= 0 && range.emplace(k, n).second, "invalid surface range");
       }
     }
-    if (updated != original) {
-      Tuple corners;
-      for (const auto& v : updated) {
-        Tuple corner;
-        for (auto n : v)
-          corner.push_back(MakeValue(n));
-        corners.push_back(MakeValue(std::move(corner)));
+    auto mesh = range.at("mesh"), first = range.at("firstPrimitive"),
+         count = range.at("primitiveCount");
+    auto size = AsTuple(meshes.mRows.at(mesh).mFields.at(5)).size();
+    Require(first <= size && count <= size - first, "surface range exceeds mesh");
+    for (size_t i = 0; i < count; ++i)
+      Require(result.emplace(DrawKey{mesh, first + i}, range.at("materialIndex")).second,
+              "overlapping surface ranges");
+  }
+  return result;
+}
+struct Geometry {
+  bool fixedNormals;
+  Attributes attributes;
+  Tuple positions, normals;
+  Bounds bounds;
+  SharedArray colors{4, true}, uvs{2, false}, packed{2, true};
+  Geometry(const Document& model, u32 flags, const std::vector< PrimeSlot >& slots)
+  : fixedNormals((flags & 2) != 0) {
+    for (auto& row : Need(model, "vertex_attributes").mRows) {
+      auto attr = AsEnum< Attr >(row.mFields.at(0), "VtxAttribute");
+      auto& values = AsTuple(row.mFields.at(4));
+      Require(attributes.emplace(attr, Attribute{&values}).second, "duplicate model attribute");
+      if (attr == Attr::Position)
+        for (auto& v : values) {
+          auto p = V3(v);
+          bounds.Add(p);
+          positions.push_back(XYZ(p));
+        }
+      if (attr == Attr::Normal)
+        for (auto& v : values) {
+          auto p = V3(v);
+          normals.push_back(flags & 2 ? MakeTuple(Fixed(p[0], 14, -32768, 32767),
+                                                  Fixed(p[1], 14, -32768, 32767),
+                                                  Fixed(p[2], 14, -32768, 32767))
+                                      : XYZ(p));
+        }
+    }
+    Require(attributes.contains(Attr::Position), "CMDL requires a position table");
+    if (auto* skin = model.FindSection("skin"); skin && !skin->mRows.empty()) {
+      auto& weights = AsTuple(skin->mRows.at(0).mFields.at(0));
+      Require(weights.empty() || weights.size() == positions.size(),
+              "skin weights must follow the position table");
+    }
+    for (auto a : {Attr::Color0, Attr::Color1})
+      if (attributes.contains(a)) {
+        colors.seed(*attributes.at(a).values);
+        break;
       }
-      draw = MakeFields(0x90 | (AsInteger(draw[0]) & 7), std::move(corners));
+    bool packed0 = std::ranges::any_of(slots, [](auto& s) { return s.packedUv; });
+    bool float0 =
+        std::ranges::any_of(slots, [](auto& s) { return !s.packedUv && (s.descriptor & 0x300); });
+    if (packed0)
+      Require(flags & 4, "packed UV material requires the model packed UV flag");
+
+    for (unsigned i = (!packed0 || float0) ? 0 : 1; i < 8; ++i) {
+      auto a = Attr(unsigned(Attr::TexCoord0) + i);
+      if (attributes.contains(a)) {
+        uvs.seed(*attributes.at(a).values);
+        break;
+      }
     }
   }
-  Require(index == authored.size(), "authoring view contains extra native draws");
+  size_t corner(Attr a, s64 index, bool shortUv) {
+    Require(index >= 0, "negative vertex index");
+    if (a < Attr::Position) {
+      Require(index <= 255, "matrix selector exceeds one byte");
+      return index;
+    }
+    const auto& values = *attributes.at(a).values;
+    Require(size_t(index) < values.size(), "vertex index exceeds authored array");
+    if (a == Attr::Position || a == Attr::Normal)
+      return index;
+    auto& table = a == Attr::Color0 || a == Attr::Color1 ? colors
+                  : a == Attr::TexCoord0 && shortUv      ? packed
+                                                         : uvs;
+    return table.map(index, values[index]);
+  }
+};
+struct VertexField {
+  Attr attr;
+  size_t source;
+  unsigned max;
+};
+std::vector< VertexField > Descriptor(const Tuple& authored, u32 vat) {
+  std::map< Attr, size_t > fields;
+  for (size_t i = 0; i < authored.size(); ++i) {
+    auto& p = AsTuple(authored[i]);
+    auto a = AsEnum< Attr >(p.at(0), "VtxAttribute");
+    Require(fields.emplace(a, i).second, "duplicate mesh descriptor");
+  }
+  std::vector< VertexField > selected;
+  for (unsigned i = 0; i <= unsigned(Attr::TexCoord7); ++i) {
+    auto a = Attr(i);
+    auto mode = i < unsigned(Attr::Position) ? (i < 8 ? (vat >> (24 + i)) & 1 : 0)
+                                             : (vat >> (2 * (i - unsigned(Attr::Position)))) & 3;
+    if (mode) {
+      Require(fields.contains(a), "mesh has no attribute required by its material");
+      selected.push_back({a, fields.at(a), mode == 3 ? 65535u : 255u});
+    }
+  }
+  Require((vat & 3) != 0, "surface material must reference position");
+  return selected;
+}
+void Surface(Section& output, Geometry& geometry, const Tuple& mesh,
+             const std::vector< PrimeSlot >& slots, size_t material, size_t first, size_t count) {
+  auto slot = slots.at(material);
+  Require(!slot.packedUv || geometry.fixedNormals || !(slot.descriptor & 12),
+          "GX format 2 requires fixed-point normals when normals are enabled");
+  const u32 opcode = 0x90 | (slot.packedUv ? 2 : geometry.fixedNormals ? 1 : 0);
+  auto layout = Descriptor(AsTuple(mesh.at(4)), slot.descriptor);
+  Bounds bounds;
+  std::array< double, 3 > normal{};
+  Tuple draws;
+  const auto& batches = AsTuple(mesh.at(5));
+  for (size_t j = first; j < first + count; ++j) {
+    auto& triangles = AsTuple(batches[j]);
+    Require(triangles.size() % 3 == 0, "incomplete CHIRP triangle");
+    Tuple corners;
+    std::array< Vector, 3 > tri;
+    for (size_t i = 0; i < triangles.size(); ++i) {
+      auto& src = AsTuple(triangles[i]);
+      Require(src.size() == AsTuple(mesh.at(4)).size(), "invalid corner width");
+      Tuple dst;
+      for (auto [attribute, source, limit] : layout) {
+        auto index = geometry.corner(attribute, AsInteger(src.at(source)), slot.packedUv);
+        Require(index <= limit, "index exceeds material's GX field width");
+        dst.push_back(MakeValue(index));
+        if (attribute == Attr::Position) {
+          tri[i % 3] = V3(geometry.positions[index]);
+          bounds.Add(tri[i % 3]);
+        }
+      }
+      corners.push_back(MakeValue(std::move(dst)));
+      if (i % 3 == 2) {
+        for (size_t k = 0; k < 3; ++k) {
+          auto a = (k + 1) % 3, b = (k + 2) % 3;
+          normal[k] += (double(tri[1][a]) - tri[0][a]) * (double(tri[2][b]) - tri[0][b]) -
+                       (double(tri[1][b]) - tri[0][b]) * (double(tri[2][a]) - tri[0][a]);
+        }
+        if (corners.size() == 65535) {
+          draws.push_back(MakeTuple(opcode, corners));
+          corners.clear();
+        }
+      }
+    }
+    if (!corners.empty())
+      draws.push_back(MakeTuple(opcode, corners));
+  }
+  Vector n{};
+  auto mag = std::hypot(normal[0], normal[1], normal[2]);
+  if (mag > 0)
+    for (size_t i = 0; i < 3; ++i)
+      n[i] = float(normal[i] / mag);
+  AddRow(output, MakeFields(XYZ(bounds.Center()), material, 32768, 0, 0, XYZ(n), Tuple{}, draws));
 }
 } // namespace
 
-Document ApplyPrimeModelEdits(const Document& model, const fs::path& root) {
-  auto native = ReadProjectDocument(ResolveProjectPath(root, LayoutPath(model)), root);
-  Require(native.mTypeName == "retro_cmdl", "nativeModel must reference a retro_cmdl CHIRM");
-  // The Samus authoring view uses floating-point attributes and an empty short-UV table.
-  Require(AsInteger(Need(native, "model_header").mRows.at(0).mFields.at(0)) == 5 &&
-              Array(native, "short_uvs").empty(),
-          "unsupported authoring-view CMDL layout");
-  std::map< Attr, const Tuple* > arrays;
-  for (const auto& row : Need(model, "vertex_attributes").mRows) {
-    auto attr = AsEnum< Attr >(row.mFields.at(0), "VtxAttribute");
-    const auto& src = AsTuple(row.mFields.at(4));
-    Require(arrays.emplace(attr, &src).second, "duplicate authoring attribute");
-    if (attr >= Attr::TexCoord0 && attr <= Attr::TexCoord7)
+Document CompilePrimeModel(const Document& model, const fs::path& root) {
+  auto fields = Metadata(model);
+  Require(fields.contains("materialSets"),
+          "cooking a Prime model requires its materialSets references");
+  Document native;
+  native.mTypeName = "retro_cmdl";
+  Section materials;
+  materials.mName = "material_sets";
+  auto slots = CookModelMaterialSets(Paths(*fields.at("materialSets")), root, materials);
+  u32 flags = 0;
+  if (auto it = fields.find("modelFlags"); it != fields.end()) {
+    auto n = AsInteger(*it->second);
+    Require(std::in_range< u32 >(n), "invalid Prime model flags");
+    flags = n;
+  } else {
+    if (auto* skin = model.FindSection("skin");
+        skin && !skin->mRows.empty() && !AsTuple(skin->mRows.front().mFields.at(0)).empty())
+      flags |= 5; // Prime skinned models include the packed-UV section even when empty.
+    for (auto& row : Need(model, "vertex_attributes").mRows)
+      if (AsEnum< Attr >(row.mFields.at(0), "VtxAttribute") == Attr::Normal &&
+          AsEnum< gx::VtxComponentType >(row.mFields.at(2), "VtxComponentType") ==
+              gx::VtxComponentType::Int16)
+        flags |= 2;
+    if (std::ranges::any_of(slots, [](auto& slot) { return slot.packedUv; }))
+      flags |= 6;
+  }
+  Geometry geo(model, flags, slots);
+  Section header;
+  header.mName = "model_header";
+  AddRow(header, MakeFields(flags, XYZ(geo.bounds.low), XYZ(geo.bounds.high)));
+  native.mSections.push_back(std::move(header));
+  native.mSections.push_back(std::move(materials));
+  Section surfaces;
+  surfaces.mName = "surfaces";
+  const auto& meshes = Need(model, "meshes");
+  auto overrides = MaterialOverrides(fields, meshes);
+  for (size_t i = 0; i < meshes.mRows.size(); ++i) {
+    const auto& mesh = meshes.mRows[i].mFields;
+    auto& draws = AsTuple(mesh.at(5));
+    auto material = [&](size_t d) {
+      auto it = overrides.find({i, d});
+      return it != overrides.end() ? it->second : Index(AsString(mesh.at(1)));
+    };
+    if (draws.empty()) {
+      Surface(surfaces, geo, mesh, slots, material(0), 0, 0);
       continue;
-    std::string table;
-    if (attr == Attr::Position)
-      table = "positions";
-    else if (attr == Attr::Normal)
-      table = "normals";
-    else if (attr == Attr::Color0)
-      table = "colors";
-    else
-      throw std::runtime_error("unsupported authoring-view attribute");
-    auto& dst = Array(native, table);
-    if (attr == Attr::Position)
-      Require(src.size() <= dst.size(), "new skinned vertices require native CSKR bindings");
-    else if (src.size() > dst.size())
-      dst.resize(src.size(), MakeValue(Tuple(attr == Attr::Color0 ? 4 : 3, MakeValue(0))));
-    auto& header = native.FindSection("model_header")->mRows.at(0).mFields;
-    for (size_t i = 0; i < src.size(); ++i) {
-      const auto& components = AsTuple(src[i]);
-      auto& nativeComponents = std::get< Tuple >(dst[i].mData);
-      Require(components.size() == nativeComponents.size(), "invalid vertex component count");
-      for (size_t j = 0; j < components.size(); ++j) {
-        auto n = AsFloat(components[j]);
-        Require(std::isfinite(n), "invalid vertex component");
-        if (attr == Attr::Color0) {
-          Require(n >= 0 && n <= 255 && std::trunc(n) == n, "invalid RGBA8 component");
-          nativeComponents[j] = MakeValue(unsigned(n));
-        } else {
-          if (attr == Attr::Position && n != AsFloat(nativeComponents[j])) {
-            auto& low = std::get< Tuple >(header.at(1).mData).at(j);
-            auto& high = std::get< Tuple >(header.at(2).mData).at(j);
-            low = MakeValue(std::min(AsFloat(low), n));
-            high = MakeValue(std::max(AsFloat(high), n));
-          }
-          nativeComponents[j] = MakeValue(n);
-        }
-      }
+    }
+    for (size_t first = 0; first < draws.size();) {
+      auto slot = material(first);
+      auto end = first + 1;
+      while (end < draws.size() && material(end) == slot)
+        ++end;
+      Surface(surfaces, geo, mesh, slots, slot, first, end - first);
+      first = end;
     }
   }
-  UvIndices uvs(Array(native, "uvs"));
-  auto* nativeSurfaces = native.FindSection("surfaces");
-  Require(nativeSurfaces, "missing native surfaces");
-  auto& surfaces = nativeSurfaces->mRows;
-  const auto& meshes = Need(model, "meshes").mRows;
-  Require(meshes.size() == surfaces.size(), "authoring view must retain native surfaces");
-  const auto& materials = AsTuple(Need(native, "material_sets").mRows.at(0).mFields.at(1));
-  for (size_t i = 0; i < meshes.size(); ++i) {
-    Require(AsString(meshes[i].mFields.at(0)) == "Surface_" + std::to_string(i),
-            "authoring view has missing or reordered surfaces");
-    ApplySurface(surfaces[i].mFields, meshes[i].mFields, materials, arrays, uvs);
-  }
+  auto array = [&](const char* name, Tuple& values) {
+    auto& sec = native.mSections.emplace_back();
+    sec.mName = name;
+    AddRow(sec, {MakeValue(std::move(values))});
+  };
+  array("positions", geo.positions);
+  array("normals", geo.normals);
+  array("colors", geo.colors.values);
+  array("uvs", geo.uvs.values);
+  if (flags & 4)
+    array("short_uvs", geo.packed.values);
+  native.mSections.push_back(std::move(surfaces));
   return native;
 }
 } // namespace retro
